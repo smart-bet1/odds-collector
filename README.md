@@ -21,6 +21,20 @@ npm test
 
 Прематч-фид API-Football хранит данные за семь дней. Собственный архив наблюдений начинается с первого запуска. Условия хранения и коммерческого использования определяются договором на данные.
 
+## Исторический архив Football Charts
+
+Разовый импорт для [SMA-5](https://linear.app/smart-bet/issue/SMA-5/spike-choose-a-sports-data-and-odds-provider). Команда скачивает [два открытых образца Football Charts](https://www.football-charts.com/data) в `data/history/cache` и импортирует CSV в `data/history/football-history.sqlite`. Для импорта нужны Node.js 24, `curl` и `unzip`. Для теста на искусственном архиве также нужен `zip`.
+
+```sh
+npm run import:history
+npm run import:history -- --from 2021-12-08 --until 2026-12-08 --offline
+sqlite3 data/history/football-history.sqlite 'SELECT market_count, COUNT(*) FROM market_coverage GROUP BY market_count;'
+```
+
+`--from` включается, `--until` исключается. Даты считаются в `Europe/Minsk`. В окно по умолчанию попадает образец 2. Bundesliga 2024/25. `--offline` читает ZIP из кеша. `--output-dir DIR` указывает папку базы и кеша, в том числе для повторного импорта в существующую историческую базу.
+
+В `matches` хранятся результаты, в `odds` прематч-котировки открытия и закрытия для 1X2, азиатской форы 0, тотала 2.5 и BTTS. Запись хранит время наблюдения, букмекера, все исходы рынка и URL архива. Совпадающие по времени открытие и закрытие хранятся как один снимок. `market_coverage` показывает число доступных рынков по матчу. Образцы лицензированы для оценки и исследований. ZIP и SQLite хранятся локально.
+
 ## Dev-пилот
 
 Пилот запускает отдельные контейнеры через Docker Compose и таймеры `systemd`. Том `odds-collector_data` сохраняет SQLite после остановки контейнера и обновления образа.
