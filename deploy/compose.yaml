@@ -1,0 +1,17 @@
+name: odds-collector
+services:
+  collector:
+    image: ${ODDS_COLLECTOR_IMAGE:-odds-collector:local}
+    environment:
+      API_FOOTBALL_KEY: ${API_FOOTBALL_KEY:-}
+      COLLECTOR_DB: /data/football.sqlite
+      COLLECTOR_MAX_AGE_MINUTES: ${COLLECTOR_MAX_AGE_MINUTES:-240}
+    volumes:
+      - data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  data:

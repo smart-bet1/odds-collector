@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh football results for Smart Bet
+
+[Timer]
+OnCalendar=*-*-* 00/3:45:00 UTC
+Persistent=true
+Unit=odds-collector@results.service
+
+[Install]
+WantedBy=timers.target

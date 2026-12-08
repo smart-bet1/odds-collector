@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Smart Bet collector freshness
+
+[Timer]
+OnCalendar=*-*-* *:55:00 UTC
+Persistent=true
+Unit=odds-collector@health.service
+
+[Install]
+WantedBy=timers.target

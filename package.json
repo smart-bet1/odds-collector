@@ -1,0 +1,11 @@
+{
+  "name": "odds-collector",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "collect": "node --env-file-if-exists=.env src/cli.js collect",
+    "export": "node src/cli.js export",
+    "test": "node --test"
+  }
+}

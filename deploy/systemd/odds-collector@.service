@@ -1,0 +1,11 @@
+[Unit]
+Description=Smart Bet odds collector (%i)
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/odds-collector
+ExecStart=/usr/bin/docker compose --env-file .env -f deploy/compose.yaml run --rm -T --pull never collector %i
+TimeoutStartSec=45min
