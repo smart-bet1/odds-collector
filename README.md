@@ -31,21 +31,27 @@ npm test
 
 Частоту перед включением сверяем с квотой ключа и числом страниц `/odds`. После полного запуска `line` пишет JSON-событие `line_updated` в журнал. Импорт в Smart Bet, доставка уведомлений и подписка на событие требуют отдельной интеграции.
 
+### Доставка
+
+Каждый PR и пуш в `main` прогоняют тесты (`.github/workflows/image.yml`). После пуша в `main` образ собирается под amd64 и публикуется в GHCR как `ghcr.io/smart-bet1/odds-collector:sha-<commit>` и `:dev`. Перед каждым запуском джобы сервис скачивает свежий `:dev`, поэтому смерженный код начинает работать со следующего запуска. Если реестр недоступен, джоба запускается на образе, который уже есть на сервере. Файлы из `deploy/` так не доставляются: после их изменения повторите шаги установки 2 и 3.
+
 ### Установка на dev
 
-1. Собрать образ вне сервера под архитектуру dev-хоста (`uname -m`) и доставить его на сервер. Для amd64 команда сборки — `docker buildx build --platform linux/amd64 --load -t odds-collector:local .`. Если образ приходит из реестра, указать в `.env` его имя и тег через `ODDS_COLLECTOR_IMAGE`.
-2. В `/opt/odds-collector` разместить `deploy/compose.yaml`, каталог `deploy/systemd` и файл `.env` с ключом API. Для `.env` выставить права `0600`.
-3. До включения расписания прогнать обе джобы вручную. Установка юнитов и запуск таймеров выполняются на dev после проверки доступа и квоты.
+Пользователь `deploy` на dev-хосте состоит в группе `docker` и уже вошёл в `ghcr.io` с токеном `read:packages`. Сервис запускает джобы от его имени.
+
+1. Под root создать каталог: `install -d -o deploy -g deploy /opt/odds-collector`.
+2. От имени `deploy` положить в `/opt/odds-collector` каталог `deploy` из репозитория и файл `.env` по образцу `.env.example` с правами `0600`.
+3. Под root установить юниты: `install -m 0644 /opt/odds-collector/deploy/systemd/* /etc/systemd/system/ && systemctl daemon-reload`.
+4. Прогнать джобы вручную по одной и проверить расход квоты ключа. `systemctl start` ждёт окончания джобы. Затем включить таймеры.
 
 ```sh
-cd /opt/odds-collector
-docker compose --env-file .env -f deploy/compose.yaml run --rm -T --pull never collector line
-docker compose --env-file .env -f deploy/compose.yaml run --rm -T --pull never collector results
-sudo install -m 0644 deploy/systemd/* /etc/systemd/system/
-sudo systemctl daemon-reload
+sudo systemctl start odds-collector@line.service
+sudo systemctl start odds-collector@results.service
+sudo journalctl -u 'odds-collector@*' -n 50
 sudo systemctl enable --now odds-collector-{line,results,health}.timer
 systemctl list-timers 'odds-collector-*'
-journalctl -u 'odds-collector@*'
 ```
+
+Для локальной сборки образа задайте его имя в `.env` через `ODDS_COLLECTOR_IMAGE`. Сервис всё равно попытается скачать его перед запуском и запишет в журнал неудачу; джоба при этом работает.
 
 Для резервной копии работающей базы использовать SQLite Backup API или команду `.backup` из `sqlite3`. Проверка восстановления читает матчи и коэффициенты в новом файле базы. Тест в `test/jobs.test.js` воспроизводит эту проверку.

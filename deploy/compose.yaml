@@ -1,11 +1,13 @@
 name: odds-collector
 services:
   collector:
-    image: ${ODDS_COLLECTOR_IMAGE:-odds-collector:local}
+    image: ${ODDS_COLLECTOR_IMAGE:-ghcr.io/smart-bet1/odds-collector:dev}
     environment:
       API_FOOTBALL_KEY: ${API_FOOTBALL_KEY:-}
       COLLECTOR_DB: /data/football.sqlite
       COLLECTOR_MAX_AGE_MINUTES: ${COLLECTOR_MAX_AGE_MINUTES:-240}
+    # The dev host has under 1 GiB free beside the Smart Bet stand; a runaway job must not take it.
+    mem_limit: 256m
     volumes:
       - data:/data
     logging:

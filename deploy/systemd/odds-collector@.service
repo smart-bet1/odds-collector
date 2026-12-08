@@ -6,6 +6,15 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
+# The deploy user is logged in to GHCR; root is not.
+User=deploy
 WorkingDirectory=/opt/odds-collector
+# Picks up the image CI published from main. A registry outage must not stop collection:
+# the "-" ignores a failed pull, and the timeout keeps a stalled one from eating the job's
+# time budget, so the run uses the image already on the host.
+ExecStartPre=-/usr/bin/timeout 3m /usr/bin/docker compose --env-file .env -f deploy/compose.yaml pull --quiet collector
 ExecStart=/usr/bin/docker compose --env-file .env -f deploy/compose.yaml run --rm -T --pull never collector %i
+# Drops the collector images a pull replaced, so old releases do not fill the disk. The label
+# keeps it away from other stacks' images on the host. ExecStopPost runs after failed jobs too.
+ExecStopPost=-/usr/bin/docker image prune --force --filter label=org.opencontainers.image.source=https://github.com/smart-bet1/odds-collector
 TimeoutStartSec=45min
