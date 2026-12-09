@@ -30,8 +30,8 @@ test('retries an archive day in pg-boss and keeps the original PostgreSQL snapsh
     await Promise.all([prepareWebSchema(pool), prepareWebSchema(pool)]);
     await boss.start();
     const store = createWebStore(pool);
-    const pending = '2024-10-10';
-    const end = '2024-12-08';
+    const pending = '2021-12-11';
+    const end = '2026-12-09';
     const provider = {
       name: `test-${randomUUID()}`,
       async *fixtures(date) {
