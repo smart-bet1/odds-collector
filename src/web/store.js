@@ -1,20 +1,5 @@
 import { readFile } from 'node:fs/promises';
 
-const latestPrimaTipsCapture = `
-  JOIN LATERAL (
-    SELECT competition, fixture_date, kickoff_at, home_team, away_team, home_goals, away_goals
-    FROM odds_collector.fixture_capture
-    WHERE fixture_id = c.fixture_id AND (
-      capture_kind = 'refresh' OR capture_key = 'archive:' || to_char(fixture_date, 'YYYY-MM-DD')
-    )
-    ORDER BY received_at DESC, id DESC
-    LIMIT 1
-  ) latest ON ROW(latest.competition, latest.fixture_date, latest.kickoff_at,
-    latest.home_team, latest.away_team, latest.home_goals, latest.away_goals)
-    = ROW(c.competition, c.fixture_date, c.kickoff_at, c.home_team, c.away_team,
-          c.home_goals, c.away_goals)
-`;
-
 export async function prepareWebSchema(pool) {
   const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
   const db = await pool.connect();
@@ -37,6 +22,21 @@ export async function prepareWebSchema(pool) {
     db.release();
   }
 }
+
+const latestPrimaTipsCapture = `
+  JOIN LATERAL (
+    SELECT competition, fixture_date, kickoff_at, home_team, away_team, home_goals, away_goals
+    FROM odds_collector.fixture_capture
+    WHERE fixture_id = c.fixture_id AND (
+      capture_kind = 'refresh' OR capture_key = 'archive:' || to_char(fixture_date, 'YYYY-MM-DD')
+    )
+    ORDER BY received_at DESC, id DESC
+    LIMIT 1
+  ) latest ON ROW(latest.competition, latest.fixture_date, latest.kickoff_at,
+    latest.home_team, latest.away_team, latest.home_goals, latest.away_goals)
+    = ROW(c.competition, c.fixture_date, c.kickoff_at, c.home_team, c.away_team,
+          c.home_goals, c.away_goals)
+`;
 
 export function createWebStore(pool) {
   return {
