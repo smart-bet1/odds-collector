@@ -1,15 +1,18 @@
 import { z } from 'zod';
 import { ingestDay } from './ingest-day.js';
+import { ingestOddsHistoryHandicap } from './odds-history.js';
 import { archiveDates, day, dayOffset } from './observation.js';
 
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
 const refreshQueue = 'odds-refresh-calendar';
+const handicapQueue = 'odds-history-ah-zero';
+const oddsHistoryStart = '2026-10-19';
 
 export async function registerWebJobs(
   boss,
   provider,
   store,
-  { archiveDate, now = () => new Date(), log = console.log } = {},
+  { archiveDate, oddsHistory, now = () => new Date(), log = console.log } = {},
 ) {
   const ingestQueue = archiveDate
     ? `odds-ingest-pilot-${provider.name}-${archiveDate}`
@@ -83,6 +86,42 @@ export async function registerWebJobs(
       await boss.insert(ingestQueue, dayJobs([archiveDate], 'archive'));
     }
     return;
+  }
+
+  if (oddsHistory) {
+    const calendarQueue = 'odds-history-ah-zero-calendar';
+    async function queueHandicapDates() {
+      const end = day(now());
+      const dates = await store.oddsHistoryDates(oddsHistoryStart, end, dayOffset(end, -7));
+      if (!dates.length) return;
+      await boss.insert(handicapQueue, dates.map((date) => ({
+        singletonKey: date,
+        group: { id: oddsHistory.name },
+        data: { date },
+      })));
+    }
+
+    await boss.createQueue(handicapQueue, {
+      policy: 'exclusive',
+      retryLimit: 4,
+      retryDelay: 60,
+      retryBackoff: true,
+      expireInSeconds: 900,
+    });
+    await boss.work(handicapQueue, { groupConcurrency: 1 }, async ([job]) => {
+      const date = z.iso.date().parse(job.data.date);
+      const settled = date < dayOffset(day(now()), -7);
+      if (settled && (await store.archiveDayComplete(handicapQueue, date))) return;
+      const counts = await ingestOddsHistoryHandicap(oddsHistory, store, date, job.signal);
+      if (settled) {
+        await store.completeArchiveDay(handicapQueue, date, counts.completePairs - counts.unmatched);
+      }
+      log(JSON.stringify({ event: 'web_odds_history_ah_zero', jobId: job.id, date, ...counts }));
+    });
+    await boss.createQueue(calendarQueue, { policy: 'exclusive', retryLimit: 4 });
+    await boss.work(calendarQueue, queueHandicapDates);
+    await boss.schedule(calendarQueue, '5 3 * * *', {}, { missed: 'once', tz: 'UTC' });
+    await queueHandicapDates();
   }
 
   await boss.createQueue(refreshQueue, { policy: 'exclusive', retryLimit: 4 });
