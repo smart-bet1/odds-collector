@@ -4,6 +4,14 @@ import { cellText, closingQuote, createHtmlReader } from './html.js';
 
 const origin = 'https://oddshistory.io';
 const competition = 'premier-league-england';
+const primaTipsNames = new Map([
+  ['AFC Bournemouth', 'Bournemouth'],
+  ['Brighton & Hove Albion', 'Brighton'],
+  ['Leeds United', 'Leeds Utd'],
+  ['Manchester United', 'Manchester Utd'],
+  ['Newcastle United', 'Newcastle Utd'],
+  ['Tottenham Hotspur', 'Tottenham'],
+]);
 const monthFormat = new Intl.DateTimeFormat('en-US', {
   month: 'long',
   timeZone: 'UTC',
@@ -116,4 +124,25 @@ export function createOddsHistoryProvider(fetchPage = fetch) {
       }
     },
   };
+}
+
+export async function ingestOddsHistoryHandicap(provider, store, date, signal) {
+  const counts = { completePairs: 0, unmatched: 0, fixtures: 0, prices: 0 };
+  for await (const fixture of provider.fixtures(date, signal)) {
+    signal.throwIfAborted();
+    const quotes = fixture.quotes.filter(
+      ({ market, line }) => market === 'asian_handicap' && line === '0',
+    );
+    if (quotes.length !== 2 || !quotes.some(({ selection }) => selection === 'home')
+      || !quotes.some(({ selection }) => selection === 'away')) continue;
+
+    const teams = [fixture.homeTeam, fixture.awayTeam].map((team) => primaTipsNames.get(team) ?? team);
+    counts.completePairs += 1;
+    const { matched, prices } = await store.saveOddsHistoryHandicap({ ...fixture, quotes }, teams);
+    if (!matched) counts.unmatched += 1;
+    counts.prices += prices;
+    if (prices) counts.fixtures += 1;
+  }
+  signal.throwIfAborted();
+  return counts;
 }

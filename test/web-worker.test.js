@@ -110,3 +110,118 @@ test('retries an archive day in pg-boss and keeps the original PostgreSQL snapsh
     await pool.end();
   }
 });
+
+test('the Odds History queue links complete zero-handicap pairs to unique finished fixtures', {
+  skip: !connectionString,
+  timeout: 35000,
+}, async () => {
+  const pool = new pg.Pool({ connectionString });
+  const boss = new PgBoss({ connectionString, schema: 'odds_collector_jobs', createSchema: false });
+  try {
+    await prepareWebSchema(pool);
+    await boss.start();
+    const store = createWebStore(pool);
+    const date = '2026-10-25';
+    const base = {
+      fixtureDate: date,
+      competition: 'premier-league-england',
+      kickoffAt: new Date(`${date}T15:00:00Z`),
+      homeTeam: 'Brighton',
+      awayTeam: 'Leeds Utd',
+      score: { home: 2, away: 1 },
+      quotes: [{ market: '1x2', line: '', selection: 'home', price: '2.20' }],
+    };
+    const primary = (externalId, changes = {}) => store.save('primatips', {
+      ...base,
+      externalId,
+      sourceUrl: `https://primatips.com/match/${externalId}`,
+      ...changes,
+    }, { kind: 'archive', key: `archive:${date}` });
+
+    await primary('ah0-real');
+    await primary('ah0-collision-a', { homeTeam: 'Sunderland' });
+    await primary('ah0-collision-b', { homeTeam: 'Sunderland' });
+    await primary('ah0-corrected', { homeTeam: 'Arsenal' });
+    await store.save('primatips', {
+      ...base,
+      externalId: 'ah0-corrected',
+      sourceUrl: 'https://primatips.com/match/ah0-corrected',
+      homeTeam: 'Arsenal',
+      score: { home: 3, away: 1 },
+    }, { kind: 'refresh', key: 'refresh:score-correction' });
+    assert.deepEqual(await store.oddsHistoryDates('2026-10-19', '2026-11-15', '2026-11-08'), []);
+    await store.completeArchiveDay('primatips', date, 4);
+
+    const zero = [
+      { market: 'asian_handicap', line: '0', selection: 'home', price: '1.89' },
+      { market: 'asian_handicap', line: '0', selection: 'away', price: '2.03' },
+    ];
+    const supplement = (externalId, changes = {}) => ({
+      ...base,
+      externalId,
+      sourceUrl: `https://oddshistory.io/match/${externalId}`,
+      homeTeam: 'Brighton & Hove Albion',
+      awayTeam: 'Leeds United',
+      bookmaker: 'pinnacle',
+      quotePhase: 'closing',
+      quotes: [...zero, ...base.quotes],
+      ...changes,
+    });
+
+    await pool.query(`
+      INSERT INTO odds_collector.archive_day (provider, fixture_date, fixtures)
+      SELECT 'test-primary', date, 0
+      FROM generate_series('2021-11-15'::date, '2026-11-14'::date, INTERVAL '1 day') AS date
+      ON CONFLICT DO NOTHING
+    `);
+    await registerWebJobs(boss, { name: 'test-primary', async *fixtures() {} }, store, {
+      now: () => new Date('2026-11-15'),
+      log: () => {},
+      oddsHistory: {
+        name: 'odds-history',
+        async *fixtures(requestedDate) {
+          assert.equal(requestedDate, date);
+          yield supplement('wrong-score', { score: { home: 1, away: 1 } });
+          yield supplement('wrong-time', { kickoffAt: new Date(`${date}T15:05:00Z`) });
+          yield supplement('ambiguous', { homeTeam: 'Sunderland' });
+          yield supplement('corrected', { homeTeam: 'Arsenal' });
+          yield supplement('incomplete', { quotes: [zero[0]] });
+          yield supplement('quarter-goal', { quotes: zero.map((quote) => ({ ...quote, line: '0.25' })) });
+          yield supplement('real');
+          yield supplement('real');
+        },
+      },
+    });
+
+    await waitFor(() => store.archiveDayComplete('odds-history-ah-zero', date));
+    assert.deepEqual(await store.oddsHistoryDates('2026-10-19', '2026-11-15', '2026-11-08'), []);
+    const { rows } = await pool.query(`
+      SELECT f.external_id, c.source_url, c.bookmaker, c.quote_phase, o.market, o.line, o.selection, o.price
+      FROM odds_collector.fixture f JOIN odds_collector.fixture_capture c ON c.fixture_id = f.id
+      JOIN odds_collector.odds o ON o.capture_id = c.id
+      WHERE c.source_url LIKE 'https://oddshistory.io/%'
+      ORDER BY o.selection
+    `);
+    assert.deepEqual(rows.map(({ selection, price }) => [selection, price]), [
+      ['away', '2.0300'],
+      ['home', '1.8900'],
+    ]);
+    for (const row of rows) {
+      assert.equal(row.external_id, 'ah0-real');
+      assert.equal(row.source_url, 'https://oddshistory.io/match/real');
+      assert.equal(row.bookmaker, 'pinnacle');
+      assert.equal(row.quote_phase, 'closing');
+      assert.equal(row.market, 'asian_handicap');
+      assert.equal(row.line, '0');
+    }
+    const original = await pool.query(`
+      SELECT count(*)::int AS count
+      FROM odds_collector.fixture_capture c JOIN odds_collector.odds o ON c.id = o.capture_id
+      WHERE c.source_url = 'https://primatips.com/match/ah0-real' AND o.market = '1x2'
+    `);
+    assert.equal(original.rows[0].count, 1);
+  } finally {
+    await boss.stop();
+    await pool.end();
+  }
+});
