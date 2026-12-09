@@ -38,6 +38,17 @@ describe('PrimaTips', () => {
     assert.equal(readCalendar(calendar.replace('res rsl', 'res live'), date)[0]?.score, null);
   });
 
+  it('verifies the dated heading when PrimaTips uses its Today title', () => {
+    const today = calendar.replace(
+      'Football Tips for Mar 16, 2025 | PrimaTips.com</title>',
+      'Football Tips for Today | PrimaTips.com</title><h1 id="dn-title">\nSunday, March 16, 2025</h1>',
+    );
+    assert.equal(readCalendar(today, date).length, 1);
+    assert.throws(() => readCalendar(today, '2025-03-17'), /calendar date mismatch/);
+    const missingHeading = today.replace('id="dn-title"', 'id="other-title"');
+    assert.throws(() => readCalendar(missingHeading, date), /calendar date mismatch/);
+  });
+
   it('detects unparsed matches and accepts a calendar without pilot competitions', () => {
     assert.throws(
       () => readCalendar(calendar.replace('class="game"', 'class="new-game"'), date),

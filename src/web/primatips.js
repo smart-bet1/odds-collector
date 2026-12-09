@@ -13,8 +13,9 @@ const fixtureSchema = z.object({
   homeTeam: z.string().min(1).max(128),
   awayTeam: z.string().min(1).max(128),
 });
-const shortDate = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
+const shortDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+const calendarHeadingDate = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'full',
   timeZone: 'UTC',
 });
 
@@ -118,8 +119,12 @@ function kickoffTime(date, localTime, zone) {
 }
 
 export function readCalendar(html, date) {
-  const label = shortDate.format(new Date(`${date}T00:00:00Z`));
-  if (!html.includes(`<title>Football Tips for ${label} | PrimaTips.com</title>`)) {
+  const requestedDate = new Date(`${date}T00:00:00Z`);
+  const label = shortDate.format(requestedDate);
+  const datedTitle = html.includes(`<title>Football Tips for ${label} | PrimaTips.com</title>`);
+  const todayTitle = html.includes('<title>Football Tips for Today | PrimaTips.com</title>');
+  const heading = html.match(/<h1 id="dn-title">([^<]+)<\/h1>/)?.[1]?.trim();
+  if (!datedTitle && !(todayTitle && heading === calendarHeadingDate.format(requestedDate))) {
     throw new Error(`PrimaTips calendar date mismatch for ${date}`);
   }
   if (!html.includes('<div class="game-head">')) {
