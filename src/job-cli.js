@@ -5,8 +5,13 @@ import { openStore } from './store.js';
 
 async function main() {
   const [name, ...extra] = process.argv.slice(2);
+  if (name === 'web' && !extra.length) {
+    const { startWebWorker } = await import('./web/worker.js');
+    await startWebWorker(process.env);
+    return;
+  }
   if (!['line', 'results', 'health'].includes(name) || extra.length) {
-    throw new Error('Usage: job-cli.js line|results|health');
+    throw new Error('Usage: job-cli.js line|results|health|web');
   }
 
   const key = process.env.API_FOOTBALL_KEY?.trim();

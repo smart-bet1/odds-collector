@@ -69,3 +69,18 @@ systemctl list-timers 'odds-collector-*'
 Для локальной сборки образа задайте его имя в `.env` через `ODDS_COLLECTOR_IMAGE`. Сервис всё равно попытается скачать его перед запуском и запишет в журнал неудачу; джоба при этом работает.
 
 Для резервной копии работающей базы использовать SQLite Backup API или команду `.backup` из `sqlite3`. Проверка восстановления читает матчи и коэффициенты в новом файле базы. Тест в `test/jobs.test.js` воспроизводит эту проверку.
+
+## Веб-сбор в PostgreSQL
+
+Режим `web` того же образа запускает постоянный воркер pg-boss. По умолчанию PrimaTips собирает предыдущие 12 месяцев АПЛ и 2. Bundesliga и каждый час обновляет вчера, сегодня и завтра по UTC. Дата, которая загрузилась целиком, пропускается после перезапуска. Odds History и Sgodds принимают одну завершённую дату через `ODDS_WEB_ARCHIVE_DATE`. Дата Sgodds задаётся по календарю Сингапура.
+
+Для локального запуска установите зависимости через `npm ci`, задайте `ODDS_DATABASE_URL` и выполните `npm run web`. Воркера можно запускать рядом с сервисами API-Football. Его пользователь PostgreSQL владеет схемами `odds_collector` и `odds_collector_jobs`. В тестовой базе он создаёт их при первом запуске, если имеет право `CREATE` на базу.
+
+Для dev создайте обе схемы от имени администратора с владельцем веб-воркера. Добавьте URL подключения в `.env.web` с правами `0600` в `/opt/odds-collector`. Compose подключает воркер к сети `smartbet_default`. Имя сети можно задать переменной `ODDS_POSTGRES_NETWORK`. После публикации свежего образа запустите воркер из этого каталога:
+
+```sh
+docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml up -d --pull always web-worker
+docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml logs --tail 30 web-worker
+```
+
+Журнал `web_odds_saved` показывает число матчей и записанных котировок за задание. Таблицы `fixture_capture` и `odds` хранят снимки и фактическое время получения. Для статистики на момент ставки это время нужно учитывать отдельно от даты матча.

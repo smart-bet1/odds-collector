@@ -23,6 +23,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: odds_test
+          POSTGRES_PASSWORD: odds_test
+          POSTGRES_DB: odds_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U odds_test -d odds_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ODDS_TEST_DATABASE_URL: postgres://odds_test:odds_test@127.0.0.1:5432/odds_test
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,7 +46,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      - run: npm ci
       - run: npm test
+      - run: docker compose -f deploy/compose.yaml -f deploy/compose.web.yaml config --quiet
 
   image:
     needs: test
