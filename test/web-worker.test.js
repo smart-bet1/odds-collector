@@ -10,8 +10,8 @@ import { createWebStore, prepareWebSchema } from '../src/web/store.js';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
 
-async function waitFor(check) {
-  const end = Date.now() + 12000;
+async function waitFor(check, timeout = 12000) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     const found = await check();
     if (found) return found;
@@ -220,6 +220,96 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
       WHERE c.source_url = 'https://primatips.com/match/ah0-real' AND o.market = '1x2'
     `);
     assert.equal(original.rows[0].count, 1);
+  } finally {
+    await boss.stop();
+    await pool.end();
+  }
+});
+
+test('a completed PrimaTips import queues the handicap immediately and reconciliation picks up late prices', {
+  skip: !connectionString,
+  timeout: 45000,
+}, async () => {
+  const pool = new pg.Pool({ connectionString });
+  const boss = new PgBoss({ connectionString, schema: 'odds_collector_sync_test_jobs', schedule: false });
+  try {
+    await prepareWebSchema(pool);
+    await boss.start();
+    const store = createWebStore(pool);
+    const date = '2026-12-05';
+    const fixture = {
+      fixtureDate: date,
+      competition: 'premier-league-england',
+      kickoffAt: new Date(`${date}T15:00:00Z`),
+      homeTeam: 'Arsenal',
+      awayTeam: 'Everton',
+      score: { home: 2, away: 1 },
+    };
+    const odds = [
+      { market: 'asian_handicap', line: '0', selection: 'home', price: '1.89' },
+      { market: 'asian_handicap', line: '0', selection: 'away', price: '2.03' },
+    ];
+    await pool.query(`
+      INSERT INTO odds_collector.archive_day (provider, fixture_date, fixtures)
+      SELECT 'primatips', date, 0
+      FROM generate_series('2021-12-09'::date, '2026-12-08'::date, INTERVAL '1 day') AS date
+      WHERE date <> $1::date
+      ON CONFLICT DO NOTHING
+    `, [date]);
+
+    const provider = {
+      name: 'primatips',
+      async *fixtures(requestedDate) {
+        if (requestedDate !== date) return;
+        yield {
+          ...fixture,
+          externalId: 'late-handicap-prima',
+          sourceUrl: 'https://primatips.com/match/late-handicap',
+          quotes: [{ market: '1x2', line: '', selection: 'home', price: '2.20' }],
+        };
+      },
+    };
+    let pricesAvailable = false;
+    const passes = [];
+    await registerWebJobs(boss, provider, store, {
+      now: () => new Date('2026-12-09'),
+      log(message) {
+        const event = JSON.parse(message);
+        if (event.event === 'web_odds_history_ah_zero') passes.push(event);
+      },
+      oddsHistory: {
+        name: 'odds-history',
+        async *fixtures(requestedDate) {
+          assert.equal(requestedDate, date);
+          assert(await store.archiveDayComplete('primatips', date));
+          yield {
+            ...fixture,
+            externalId: 'late-handicap-odds-history',
+            sourceUrl: 'https://oddshistory.io/match/late-handicap',
+            bookmaker: 'pinnacle',
+            quotePhase: 'closing',
+            quotes: pricesAvailable ? odds : [odds[0]],
+          };
+        },
+      },
+    });
+
+    const queue = 'odds-history-ah-zero';
+    async function completedPasses(count) {
+      await waitFor(async () => {
+        const jobs = await boss.findJobs(queue, { key: date });
+        return jobs.filter(({ state }) => state === 'completed').length === count;
+      }, 20000);
+    }
+
+    await completedPasses(1);
+    assert.deepEqual(passes.map(({ date, prices }) => [date, prices]), [[date, 0]]);
+    pricesAvailable = true;
+    await boss.send('odds-history-ah-zero-calendar', {});
+    await completedPasses(2);
+    await boss.send('odds-history-ah-zero-calendar', {});
+    await completedPasses(3);
+    assert.deepEqual(passes.map(({ date, prices }) => [date, prices]), [[date, 0], [date, 2], [date, 0]]);
   } finally {
     await boss.stop();
     await pool.end();
