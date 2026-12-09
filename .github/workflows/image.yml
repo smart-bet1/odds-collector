@@ -122,5 +122,5 @@ jobs:
         if: env.PUSH == 'true'
         run: |
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/odds-image.json")
-          printf 'Image for commit `%s`: `%s@%s`\n\nSet `ODDS_COLLECTOR_DIGEST=%s` for the dev web worker.\n' \
-            "$GITHUB_SHA" "$IMAGE" "$digest" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Image for commit `%s`: `%s@%s`\n\nThe dev web worker tracks the published `:dev` tag and runs by digest.\n' \
+            "$GITHUB_SHA" "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

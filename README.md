@@ -76,11 +76,15 @@ systemctl list-timers 'odds-collector-*'
 
 Для dev создайте обе схемы от имени администратора с владельцем веб-воркера. Добавьте URL подключения в `.env.web` с правами `0600` в `/opt/odds-collector`. Compose подключает воркер к сети `smartbet_default`. Имя сети можно задать переменной `ODDS_POSTGRES_NETWORK`.
 
-Для доставки возьмите строку `ODDS_COLLECTOR_DIGEST=sha256:…` из сводки успешного запуска `Image` на `main` для нужного коммита и добавьте её в `.env.web`. Если в файле задан `ODDS_COLLECTOR_IMAGE`, удалите эту строку. Запустите воркер из `/opt/odds-collector`. Compose скачает образ с указанным digest из GHCR.
+Установите каталог `deploy/` из `main` в `/opt/odds-collector`. Пользователь `deploy` должен иметь доступ на запись в этот каталог и доступ на чтение пакета в GHCR. Из каталога установки однократно установите и включите таймер:
 
 ```sh
-docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml up -d web-worker
-docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml logs --tail 30 web-worker
+sudo install -m 0644 deploy/systemd/odds-collector-web-deploy.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now odds-collector-web-deploy.timer
+sudo journalctl -u odds-collector-web-deploy.service -n 30
 ```
+
+Таймер раз в минуту проверяет `:dev` в GHCR. При обновлении он скачивает образ по digest и ждёт события `web_worker_started`. При неудачном старте таймер возвращает предыдущий подтверждённый образ, если он доступен, и ждёт новой сборки. Текущий digest он записывает в `state/web-release.env`. Перед ручным откатом остановите таймер и дождитесь завершения активного деплоя. Возьмите нужный digest из сводки `Image` на `main` и передайте его через `ODDS_COLLECTOR_DIGEST` в команду Compose.
 
 Журнал `web_odds_saved` показывает число матчей и записанных котировок за задание. Таблицы `fixture_capture` и `odds` хранят снимки и фактическое время получения. Для статистики на момент ставки это время нужно учитывать отдельно от даты матча.
