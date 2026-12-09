@@ -6,13 +6,14 @@ import { archiveDates, day, dayOffset } from './observation.js';
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
 const refreshQueue = 'odds-refresh-calendar';
 const handicapQueue = 'odds-history-ah-zero';
+const footballChartsQueue = 'odds-football-charts-sample';
 const oddsHistoryStart = '2026-10-19';
 
 export async function registerWebJobs(
   boss,
   provider,
   store,
-  { archiveDate, oddsHistory, now = () => new Date(), log = console.log } = {},
+  { archiveDate, oddsHistory, footballCharts, now = () => new Date(), log = console.log } = {},
 ) {
   const ingestQueue = archiveDate
     ? `odds-ingest-pilot-${provider.name}-${archiveDate}`
@@ -119,6 +120,22 @@ export async function registerWebJobs(
     await boss.work(calendarQueue, () => queueHandicapDates());
     await boss.schedule(calendarQueue, '5 3 * * *', {}, { missed: 'once', tz: 'UTC' });
     await queueHandicapDates();
+  }
+
+  if (footballCharts && !archiveDate) {
+    await boss.createQueue(footballChartsQueue, { retryLimit: 4, retryDelay: 60, retryBackoff: true });
+    await boss.work(footballChartsQueue, async ([job]) => {
+      const { incomplete, unmatchedFixtures, ...counts } = await footballCharts(store, job.signal);
+      log(JSON.stringify({
+        event: 'web_football_charts_sample',
+        jobId: job.id,
+        ...counts,
+        incomplete: incomplete.length,
+      }));
+    });
+    await boss.schedule(footballChartsQueue, '25 3 * * *', {}, { missed: 'once', tz: 'UTC' });
+  } else if (!archiveDate) {
+    await boss.unschedule(footballChartsQueue);
   }
 
   await boss.work(ingestQueue, { groupConcurrency: 1 }, ingest);

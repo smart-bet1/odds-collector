@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { z } from 'zod';
+import { backfillFootballChartsSample } from './football-charts.js';
 import { registerWebJobs } from './jobs.js';
 import { day } from './observation.js';
 import { createOddsHistoryProvider } from './odds-history.js';
@@ -12,6 +13,7 @@ const config = z.object({
   ODDS_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   ODDS_WEB_PROVIDER: z.enum(['primatips', 'odds-history', 'sgodds']).default('primatips'),
   ODDS_WEB_ARCHIVE_DATE: z.iso.date().optional(),
+  ODDS_WEB_FOOTBALL_CHARTS_SAMPLE: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_ODDS_HISTORY_AH_ZERO: z.enum(['true', 'false']).default('false'),
 });
 
@@ -43,6 +45,7 @@ export function readWebConfig(env, now = new Date()) {
     ODDS_WEB_PROVIDER: source,
     ODDS_WEB_ARCHIVE_DATE: archiveDate,
     ODDS_WEB_ODDS_HISTORY_AH_ZERO: handicapBackfill,
+    ODDS_WEB_FOOTBALL_CHARTS_SAMPLE: sampleBackfill,
   } = parsed.data;
   if (source !== 'primatips' && !archiveDate) {
     throw new Error('Set ODDS_WEB_ARCHIVE_DATE for this provider');
@@ -53,11 +56,18 @@ export function readWebConfig(env, now = new Date()) {
   if (handicapBackfill === 'true' && (source !== 'primatips' || archiveDate)) {
     throw new Error('ODDS_WEB_ODDS_HISTORY_AH_ZERO requires the continuous PrimaTips worker');
   }
-  return { connectionString, source, archiveDate, handicapBackfill: handicapBackfill === 'true' };
+  if (sampleBackfill === 'true' && (source !== 'primatips' || archiveDate)) {
+    throw new Error('ODDS_WEB_FOOTBALL_CHARTS_SAMPLE requires the continuous PrimaTips worker');
+  }
+  return {
+    connectionString, source, archiveDate,
+    handicapBackfill: handicapBackfill === 'true',
+    sampleBackfill: sampleBackfill === 'true',
+  };
 }
 
 export async function startWebWorker(env) {
-  const { connectionString, source, archiveDate, handicapBackfill } = readWebConfig(env);
+  const { connectionString, source, archiveDate, handicapBackfill, sampleBackfill } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
   const boss = new PgBoss({
@@ -75,6 +85,7 @@ export async function startWebWorker(env) {
     await boss.start();
     await registerWebJobs(boss, provider, createWebStore(pool), {
       archiveDate,
+      footballCharts: sampleBackfill ? backfillFootballChartsSample : undefined,
       oddsHistory: handicapBackfill ? createOddsHistoryProvider() : undefined,
     });
   } catch (error) {
@@ -98,5 +109,5 @@ export async function startWebWorker(env) {
 
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  console.log(JSON.stringify({ event: 'web_worker_started', provider: source, archiveDate, handicapBackfill }));
+  console.log(JSON.stringify({ event: 'web_worker_started', provider: source, archiveDate, handicapBackfill, sampleBackfill }));
 }

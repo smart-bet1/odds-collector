@@ -57,15 +57,23 @@ test('retries an archive day in pg-boss and keeps the original PostgreSQL snapsh
       },
     };
     let attempts = 0;
+    let sampleRuns = 0;
     for (const date of archiveDates(end)) {
       if (date !== pending) await store.completeArchiveDay(provider.name, date, 0);
     }
     await registerWebJobs(boss, provider, store, {
       now: () => new Date(end),
+      footballCharts: async () => {
+        sampleRuns++;
+        return { incomplete: [], unmatchedFixtures: [] };
+      },
       log: () => {},
     });
 
     assert.equal((await boss.getSchedule('odds-refresh-calendar')).cron, '0 * * * *');
+    assert.equal((await boss.getSchedule('odds-football-charts-sample')).cron, '25 3 * * *');
+    await boss.send('odds-football-charts-sample', {});
+    await waitFor(() => sampleRuns === 1);
     const retry = await waitFor(async () => {
       const jobs = await boss.findJobs('odds-ingest-day', {
         key: `${provider.name}:archive:${pending}`,
@@ -120,6 +128,8 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
   try {
     await prepareWebSchema(pool);
     await boss.start();
+    await boss.createQueue('odds-football-charts-sample');
+    await boss.schedule('odds-football-charts-sample', '25 3 * * *');
     const store = createWebStore(pool);
     const date = '2026-10-25';
     const base = {
@@ -193,6 +203,7 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
       },
     });
 
+    assert.equal(await boss.getSchedule('odds-football-charts-sample'), null);
     await waitFor(() => store.archiveDayComplete('odds-history-ah-zero', date));
     assert.deepEqual(await store.oddsHistoryDates('2026-10-19', '2026-11-15', '2026-11-08'), []);
     const { rows } = await pool.query(`

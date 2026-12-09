@@ -8,6 +8,7 @@
   "scripts": {
     "collect": "node --env-file-if-exists=.env src/cli.js collect",
     "web": "node --env-file-if-exists=.env src/job-cli.js web",
+    "web:backfill": "node --env-file-if-exists=.env src/job-cli.js web-backfill",
     "export": "node src/cli.js export",
     "import:history": "node src/import-history.js",
     "test": "node --test"
