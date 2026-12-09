@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { readWebConfig } from '../src/web/worker.js';
 import { readOddsHistoryCalendar, readOddsHistoryQuotes } from '../src/web/odds-history.js';
 import { readSgoddsCalendar, readSgoddsQuotes } from '../src/web/sgodds.js';
 
@@ -74,5 +75,23 @@ it('uses the Sgodds archive date, skips restricted markets and tolerates ad mark
   assert.throws(
     () => readSgoddsQuotes(html, { ...fixture, fixtureDate: '2026-12-02' }),
     /fixture mismatch/,
+  );
+});
+
+it('accepts a completed Singapore archive day while it is still the same UTC day', () => {
+  const env = {
+    ODDS_DATABASE_URL: 'postgres://localhost/odds',
+    ODDS_WEB_PROVIDER: 'sgodds',
+    ODDS_WEB_ARCHIVE_DATE: '2026-03-19',
+  };
+  const time = new Date('2026-03-19T18:00:00Z');
+  assert.equal(readWebConfig(env, time).archiveDate, '2026-03-19');
+  assert.throws(
+    () => readWebConfig({ ...env, ODDS_WEB_ARCHIVE_DATE: '2026-03-20' }, time),
+    /in the past/,
+  );
+  assert.throws(
+    () => readWebConfig({ ...env, ODDS_WEB_PROVIDER: 'odds-history' }, time),
+    /in the past/,
   );
 });

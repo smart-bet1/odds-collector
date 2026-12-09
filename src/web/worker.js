@@ -20,7 +20,14 @@ const providers = {
   sgodds: createSgoddsProvider,
 };
 
-export async function startWebWorker(env) {
+const singaporeCalendar = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Singapore',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function readWebConfig(env, now = new Date()) {
   const parsed = config.safeParse({
     ...env,
     ODDS_WEB_ARCHIVE_DATE: env.ODDS_WEB_ARCHIVE_DATE || undefined,
@@ -35,11 +42,17 @@ export async function startWebWorker(env) {
     ODDS_WEB_PROVIDER: source,
     ODDS_WEB_ARCHIVE_DATE: archiveDate,
   } = parsed.data;
-  if (source !== 'primatips' && !archiveDate)
+  if (source !== 'primatips' && !archiveDate) {
     throw new Error('Set ODDS_WEB_ARCHIVE_DATE for this provider');
-  if (archiveDate && archiveDate >= day(new Date()))
+  }
+  const today = source === 'sgodds' ? singaporeCalendar.format(now) : day(now);
+  if (archiveDate && archiveDate >= today)
     throw new Error('ODDS_WEB_ARCHIVE_DATE must be in the past');
+  return { connectionString, source, archiveDate };
+}
 
+export async function startWebWorker(env) {
+  const { connectionString, source, archiveDate } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
   const boss = new PgBoss({
