@@ -76,9 +76,10 @@ describe('PrimaTips', () => {
   });
 });
 
-it('covers a rolling year even across leap day', () => {
+it('covers five calendar years even across leap day', () => {
   const dates = archiveDates('2024-02-29');
-  assert.equal(dates.length, 366);
-  assert.equal(dates[0], '2023-02-28');
+  assert.equal(dates.length, 1827);
+  assert.equal(dates[0], '2019-02-28');
+  assert(dates.includes('2020-02-29'));
   assert.equal(dates.at(-1), '2024-02-28');
 });
