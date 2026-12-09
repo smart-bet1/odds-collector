@@ -116,7 +116,7 @@ export async function registerWebJobs(
       if (settled) {
         await store.completeArchiveDay(handicapQueue, date, counts.completePairs - counts.unmatched);
       }
-      log(JSON.stringify({ event: 'web_odds_history_ah_zero', date, ...counts }));
+      log(JSON.stringify({ event: 'web_odds_history_ah_zero', jobId: job.id, date, ...counts }));
     });
     await boss.createQueue(calendarQueue, { policy: 'exclusive', retryLimit: 4 });
     await boss.work(calendarQueue, queueHandicapDates);
