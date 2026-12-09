@@ -47,7 +47,7 @@ sqlite3 data/history/football-history.sqlite 'SELECT market_count, COUNT(*) FROM
 
 ### Доставка
 
-Каждый PR и пуш в `main` прогоняют тесты (`.github/workflows/image.yml`). После пуша в `main` образ собирается под amd64 и публикуется в GHCR как `ghcr.io/smart-bet1/odds-collector:sha-<commit>` и `:dev`. Перед каждым запуском джобы сервис скачивает свежий `:dev`, поэтому смерженный код начинает работать со следующего запуска. Если реестр недоступен, джоба запускается на образе, который уже есть на сервере. Файлы из `deploy/` так не доставляются: после их изменения повторите шаги установки 2 и 3.
+Каждый PR и пуш в `main` прогоняют тесты (`.github/workflows/image.yml`). После мержа в `main` GitHub Actions публикует образ под amd64 в GHCR и указывает его digest в сводке запуска. На dev используйте файлы из `main` и опубликованные образы. Перед каждым запуском SQLite-джобы сервис скачивает свежий `ghcr.io/smart-bet1/odds-collector:dev`. При недоступности реестра джоба использует образ, который уже есть на сервере. После изменения файлов в `deploy/` повторите шаги установки 2 и 3 с файлами из `main`.
 
 ### Установка на dev
 
@@ -66,8 +66,6 @@ sudo systemctl enable --now odds-collector-{line,results,health}.timer
 systemctl list-timers 'odds-collector-*'
 ```
 
-Для локальной сборки образа задайте его имя в `.env` через `ODDS_COLLECTOR_IMAGE`. Сервис всё равно попытается скачать его перед запуском и запишет в журнал неудачу; джоба при этом работает.
-
 Для резервной копии работающей базы использовать SQLite Backup API или команду `.backup` из `sqlite3`. Проверка восстановления читает матчи и коэффициенты в новом файле базы. Тест в `test/jobs.test.js` воспроизводит эту проверку.
 
 ## Веб-сбор в PostgreSQL
@@ -76,10 +74,12 @@ systemctl list-timers 'odds-collector-*'
 
 Для локального запуска установите зависимости через `npm ci`, задайте `ODDS_DATABASE_URL` и выполните `npm run web`. Воркера можно запускать рядом с сервисами API-Football. Его пользователь PostgreSQL владеет схемами `odds_collector` и `odds_collector_jobs`. В тестовой базе он создаёт их при первом запуске, если имеет право `CREATE` на базу.
 
-Для dev создайте обе схемы от имени администратора с владельцем веб-воркера. Добавьте URL подключения в `.env.web` с правами `0600` в `/opt/odds-collector`. Compose подключает воркер к сети `smartbet_default`. Имя сети можно задать переменной `ODDS_POSTGRES_NETWORK`. После публикации свежего образа запустите воркер из этого каталога:
+Для dev создайте обе схемы от имени администратора с владельцем веб-воркера. Добавьте URL подключения в `.env.web` с правами `0600` в `/opt/odds-collector`. Compose подключает воркер к сети `smartbet_default`. Имя сети можно задать переменной `ODDS_POSTGRES_NETWORK`.
+
+Для доставки возьмите строку `ODDS_COLLECTOR_DIGEST=sha256:…` из сводки успешного запуска `Image` на `main` для нужного коммита и добавьте её в `.env.web`. Если в файле задан `ODDS_COLLECTOR_IMAGE`, удалите эту строку. Запустите воркер из `/opt/odds-collector`. Compose скачает образ с указанным digest из GHCR.
 
 ```sh
-docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml up -d --pull always web-worker
+docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml up -d web-worker
 docker compose --env-file .env --env-file .env.web -f deploy/compose.yaml -f deploy/compose.web.yaml logs --tail 30 web-worker
 ```
 

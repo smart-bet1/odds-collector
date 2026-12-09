@@ -1,6 +1,7 @@
 services:
   web-worker:
-    image: ${ODDS_COLLECTOR_IMAGE:-ghcr.io/smart-bet1/odds-collector:dev}
+    image: ghcr.io/smart-bet1/odds-collector@${ODDS_COLLECTOR_DIGEST:?Use the digest from the successful main image workflow}
+    pull_policy: always
     command: ["web"]
     restart: unless-stopped
     stop_grace_period: 45s
