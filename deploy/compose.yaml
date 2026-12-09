@@ -1,7 +1,7 @@
 name: odds-collector
 services:
   collector:
-    image: ${ODDS_COLLECTOR_IMAGE:-ghcr.io/smart-bet1/odds-collector:dev}
+    image: ghcr.io/smart-bet1/odds-collector:dev
     environment:
       API_FOOTBALL_KEY: ${API_FOOTBALL_KEY:-}
       COLLECTOR_DB: /data/football.sqlite
