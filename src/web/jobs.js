@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ingestDay } from './ingest-day.js';
-import { ingestOddsHistoryHandicap } from './odds-history.js';
+import { ingestOddsHistoryHandicap, verifiedOddsHistoryIds } from './odds-history.js';
 import { archiveDates, day, dayOffset } from './observation.js';
 
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
@@ -56,7 +56,7 @@ export async function registerWebJobs(
     const start = date ?? oddsHistoryStart;
     if (start < oddsHistoryStart || start >= today) return;
     const end = date ? dayOffset(date, 1) : today;
-    const dates = await store.oddsHistoryDates(start, end, dayOffset(today, -7));
+    const dates = await store.oddsHistoryDates(start, end, dayOffset(today, -7), verifiedOddsHistoryIds);
     if (!dates.length) return;
     await boss.insert(handicapQueue, dates.map((date) => ({
       singletonKey: date,
@@ -107,8 +107,11 @@ export async function registerWebJobs(
     });
     await boss.work(handicapQueue, { groupConcurrency: 1 }, async ([job]) => {
       const date = z.iso.date().parse(job.data.date);
-      const settled = date < dayOffset(day(now()), -7);
-      if (settled && (await store.archiveDayComplete(handicapQueue, date))) return;
+      const settledBefore = dayOffset(day(now()), -7);
+      const settled = date < settledBefore;
+      if (settled && !(await store.oddsHistoryDates(
+        date, dayOffset(date, 1), settledBefore, verifiedOddsHistoryIds,
+      )).length) return;
       const counts = await ingestOddsHistoryHandicap(oddsHistory, store, date, job.signal);
       if (settled) {
         await store.completeArchiveDay(handicapQueue, date, counts.completePairs - counts.unmatched);

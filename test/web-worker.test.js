@@ -6,6 +6,7 @@ import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { registerWebJobs } from '../src/web/jobs.js';
 import { archiveDates } from '../src/web/observation.js';
+import { ingestOddsHistoryHandicap } from '../src/web/odds-history.js';
 import { createWebStore, prepareWebSchema } from '../src/web/store.js';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
@@ -310,6 +311,116 @@ test('a completed PrimaTips import queues the handicap immediately and reconcili
     await boss.send('odds-history-ah-zero-calendar', {});
     await completedPasses(3);
     assert.deepEqual(passes.map(({ date, prices }) => [date, prices]), [[date, 0], [date, 2], [date, 0]]);
+  } finally {
+    await boss.stop();
+    await pool.end();
+  }
+});
+
+test('replays settled days for the verified kickoff discrepancies and links only the verified pairs', {
+  skip: !connectionString,
+  timeout: 35000,
+}, async () => {
+  const pool = new pg.Pool({ connectionString });
+  const boss = new PgBoss({ connectionString, schema: 'odds_collector_reconciliation_test_jobs', schedule: false });
+  try {
+    await prepareWebSchema(pool);
+    await boss.start();
+    const store = createWebStore(pool);
+    const cases = [
+      {
+        date: '2026-11-29', home: 'Everton', away: 'Liverpool', score: { home: 1, away: 1 },
+        primaTipsId: '957590', primaTipsTime: '12:00', oddsHistoryTime: '12:05',
+        oddsHistoryId: '2026-11-29-everton-vs-liverpool',
+      },
+      {
+        date: '2026-12-05', home: 'Manchester Utd', away: 'Coventry City', score: { home: 3, away: 1 },
+        primaTipsId: '958441', primaTipsTime: '15:00', oddsHistoryTime: '16:00',
+        oddsHistoryId: '2026-12-05-manchester-united-vs-coventry-city',
+      },
+    ];
+    const odds = [
+      { market: 'asian_handicap', line: '0', selection: 'home', price: '1.89' },
+      { market: 'asian_handicap', line: '0', selection: 'away', price: '2.03' },
+    ];
+    const published = new Map();
+    for (const match of cases) {
+      const fixture = {
+        fixtureDate: match.date, competition: 'premier-league-england',
+        homeTeam: match.home, awayTeam: match.away, score: match.score,
+      };
+      await store.save('primatips', {
+        ...fixture, externalId: match.primaTipsId, quotes: [],
+        sourceUrl: `https://primatips.com/tip/${match.primaTipsId}`,
+        kickoffAt: new Date(`${match.date}T${match.primaTipsTime}:00Z`),
+      }, { kind: 'archive', key: `archive:${match.date}` });
+      await store.completeArchiveDay('odds-history-ah-zero', match.date, 0);
+      published.set(match.date, {
+        ...fixture, externalId: match.oddsHistoryId, quotes: odds,
+        homeTeam: match.home === 'Manchester Utd' ? 'Manchester United' : match.home,
+        sourceUrl: `https://oddshistory.io/match/${match.oddsHistoryId}`,
+        kickoffAt: new Date(`${match.date}T${match.oddsHistoryTime}:00Z`),
+        bookmaker: 'pinnacle', quotePhase: 'closing',
+      });
+    }
+
+    await pool.query(`
+      INSERT INTO odds_collector.archive_day (provider, fixture_date, fixtures)
+      SELECT 'primatips', date, 0
+      FROM generate_series('2021-12-20'::date, '2026-12-19'::date, INTERVAL '1 day') AS date
+      ON CONFLICT DO NOTHING
+    `);
+    const everton = published.get('2026-11-29');
+    const badMatches = {
+      async *fixtures() {
+        yield { ...everton, externalId: 'unverified-everton-vs-liverpool' };
+        yield { ...everton, kickoffAt: new Date('2026-11-29T12:06:00Z') };
+        yield { ...everton, score: { home: 2, away: 1 } };
+        yield { ...everton, awayTeam: 'Arsenal' };
+      },
+    };
+    const rejected = await ingestOddsHistoryHandicap(badMatches, store, everton.fixtureDate, AbortSignal.timeout(10000));
+    assert.deepEqual(rejected, { completePairs: 4, unmatched: 4, fixtures: 0, prices: 0 });
+
+    const oddsHistory = {
+      name: 'odds-history',
+      async *fixtures(date) {
+        assert(published.has(date));
+        yield published.get(date);
+      },
+    };
+    const queue = 'odds-history-ah-zero';
+    await registerWebJobs(boss, { name: 'primatips', async *fixtures() {} }, store, {
+      now: () => new Date('2026-12-20'), log: () => {}, oddsHistory,
+    });
+    await waitFor(async () => {
+      const jobs = await boss.findJobs(queue);
+      return jobs.filter(({ state }) => state === 'completed').length === 2;
+    });
+
+    const { rows } = await pool.query(`
+      SELECT f.external_id, c.kickoff_at, array_agg(o.selection ORDER BY o.selection) AS selections
+      FROM odds_collector.fixture_capture c
+      JOIN odds_collector.fixture f ON f.id = c.fixture_id
+      JOIN odds_collector.odds o ON o.capture_id = c.id
+      WHERE f.external_id = ANY ($1::text[]) AND o.market = 'asian_handicap' AND o.line = '0'
+      GROUP BY f.external_id, c.kickoff_at ORDER BY f.external_id
+    `, [cases.map(({ primaTipsId }) => primaTipsId)]);
+    assert.deepEqual(rows.map(({ external_id, kickoff_at, selections }) =>
+      [external_id, kickoff_at.toISOString(), selections]), cases.map((match) =>
+      [match.primaTipsId, published.get(match.date).kickoffAt.toISOString(), ['away', 'home']]));
+
+    for (const { date } of cases) {
+      const retry = await ingestOddsHistoryHandicap(oddsHistory, store, date, AbortSignal.timeout(10000));
+      assert.deepEqual(retry, { completePairs: 1, unmatched: 0, fixtures: 0, prices: 0 });
+    }
+    const calendarQueue = 'odds-history-ah-zero-calendar';
+    const refresh = await boss.send(calendarQueue, {});
+    await waitFor(async () => {
+      const [job] = await boss.findJobs(calendarQueue, { id: refresh });
+      return job?.state === 'completed';
+    });
+    assert.equal((await boss.findJobs(queue)).length, 2);
   } finally {
     await boss.stop();
     await pool.end();

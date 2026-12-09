@@ -12,6 +12,22 @@ const primaTipsNames = new Map([
   ['Newcastle United', 'Newcastle Utd'],
   ['Tottenham Hotspur', 'Tottenham'],
 ]);
+const verifiedKickoffLinks = new Map([
+  ['2026-11-29-everton-vs-liverpool', {
+    primaTipsId: '957590',
+    primaTipsKickoff: '2026-11-29T12:00:00Z',
+    oddsHistoryKickoff: '2026-11-29T12:05:00Z',
+  }],
+  ['2026-12-05-manchester-united-vs-coventry-city', {
+    primaTipsId: '958441',
+    primaTipsKickoff: '2026-12-05T15:00:00Z',
+    oddsHistoryKickoff: '2026-12-05T16:00:00Z',
+  }],
+]);
+export const verifiedOddsHistoryIds = Object.fromEntries(
+  Array.from(verifiedKickoffLinks, ([oddsHistoryId, { primaTipsId }]) => [primaTipsId, oddsHistoryId]),
+);
+
 const monthFormat = new Intl.DateTimeFormat('en-US', {
   month: 'long',
   timeZone: 'UTC',
@@ -138,7 +154,8 @@ export async function ingestOddsHistoryHandicap(provider, store, date, signal) {
 
     const teams = [fixture.homeTeam, fixture.awayTeam].map((team) => primaTipsNames.get(team) ?? team);
     counts.completePairs += 1;
-    const { matched, prices } = await store.saveOddsHistoryHandicap({ ...fixture, quotes }, teams);
+    const verifiedLink = verifiedKickoffLinks.get(fixture.externalId);
+    const { matched, prices } = await store.saveOddsHistoryHandicap({ ...fixture, quotes }, teams, verifiedLink);
     if (!matched) counts.unmatched += 1;
     counts.prices += prices;
     if (prices) counts.fixtures += 1;

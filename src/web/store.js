@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
+const handicapCapturePrefix = 'odds-history:ah-zero:';
+
 export async function prepareWebSchema(pool) {
   const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
   const db = await pool.connect();
@@ -57,7 +59,7 @@ export function createWebStore(pool) {
       );
     },
 
-    async oddsHistoryDates(start, end, settledBefore) {
+    async oddsHistoryDates(start, end, settledBefore, verifiedOddsHistoryIds = {}) {
       const { rows } = await pool.query(
         `
         SELECT DISTINCT to_char(c.fixture_date, 'YYYY-MM-DD') AS date
@@ -69,13 +71,21 @@ export function createWebStore(pool) {
           AND c.kickoff_at IS NOT NULL
           AND c.home_goals IS NOT NULL AND c.away_goals IS NOT NULL
           AND c.fixture_date >= $1 AND c.fixture_date < $2
-          AND (c.fixture_date >= $3 OR NOT EXISTS (
-            SELECT 1 FROM odds_collector.archive_day d
-            WHERE d.provider = 'odds-history-ah-zero' AND d.fixture_date = c.fixture_date
-          ))
+          AND (
+            c.fixture_date >= $3
+            OR NOT EXISTS (
+              SELECT 1 FROM odds_collector.archive_day d
+              WHERE d.provider = 'odds-history-ah-zero' AND d.fixture_date = c.fixture_date
+            )
+            OR ($4::jsonb ? f.external_id AND NOT EXISTS (
+              SELECT 1 FROM odds_collector.fixture_capture existing
+              WHERE existing.fixture_id = f.id
+                AND existing.capture_key = '${handicapCapturePrefix}' || ($4::jsonb ->> f.external_id)
+            ))
+          )
         ORDER BY date DESC
         `,
-        [start, end, settledBefore],
+        [start, end, settledBefore, verifiedOddsHistoryIds],
       );
       return rows.map(({ date }) => date);
     },
@@ -90,8 +100,8 @@ export function createWebStore(pool) {
       return prices;
     },
 
-    async saveOddsHistoryHandicap(fixture, [homeTeam, awayTeam]) {
-      const capture = { kind: 'archive', key: `odds-history:ah-zero:${fixture.externalId}` };
+    async saveOddsHistoryHandicap(fixture, [homeTeam, awayTeam], verifiedLink) {
+      const capture = { kind: 'archive', key: `${handicapCapturePrefix}${fixture.externalId}` };
       return saveCapture(fixture, capture, `
         SELECT DISTINCT c.fixture_id AS id
         FROM odds_collector.fixture_capture c
@@ -106,15 +116,24 @@ export function createWebStore(pool) {
           LIMIT 1
         ) latest ON true
         WHERE f.provider = 'primatips' AND c.capture_key = 'archive:' || to_char(c.fixture_date, 'YYYY-MM-DD')
-          AND c.competition = $2 AND c.fixture_date = $3 AND c.kickoff_at = $4
+          AND c.competition = $2 AND c.fixture_date = $3
           AND c.home_team = $14 AND c.away_team = $15
           AND c.home_goals = $7 AND c.away_goals = $8
+          AND (
+            ($16::text IS NULL AND c.kickoff_at = $4)
+            OR (f.external_id = $16 AND c.kickoff_at = $17 AND $4::timestamptz = $18::timestamptz
+              AND NOT EXISTS (
+                SELECT 1 FROM odds_collector.fixture_capture existing
+                WHERE existing.capture_key = $12 AND existing.fixture_id <> f.id
+              ))
+          )
           AND ROW(latest.competition, latest.fixture_date, latest.kickoff_at, latest.home_team,
                   latest.away_team, latest.home_goals, latest.away_goals)
             = ROW(c.competition, c.fixture_date, c.kickoff_at, c.home_team, c.away_team,
                   c.home_goals, c.away_goals)
         LIMIT 2
-      `, [homeTeam, awayTeam]);
+      `, [homeTeam, awayTeam, verifiedLink?.primaTipsId ?? null,
+        verifiedLink?.primaTipsKickoff ?? null, verifiedLink?.oddsHistoryKickoff ?? null]);
     },
   };
 
