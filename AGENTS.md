@@ -8,6 +8,6 @@ Follow [SMA-31](https://linear.app/smart-bet/issue/SMA-31/deploy-the-dev-stand-f
 
 `Linear → pull request → CI → human merge to main → GitHub Actions publishes to GHCR → dev pulls the image`
 
-Use deployment files from `main` and the image published by this repository's successful `main` workflow. Use the digest from the workflow summary for the web worker.
+Install the timer and deployment script from `main`. The timer resolves the `:dev` tag set by this repository's successful `main` workflow and starts the web worker by digest. Use the digest from the workflow summary for a manual rollback.
 
 Keep local builds on the local machine. Never run a local build on shared dev, transfer a local image to it, or build an image on the server. If the published image is unavailable, wait for the successful `main` run before deploying the change.

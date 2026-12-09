@@ -1,0 +1,9 @@
+[Unit]
+Description=Check GHCR for a new odds collector web worker every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target
