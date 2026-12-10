@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { collectFootyCheck } from './footycheck-ingest.js';
 import { ingestDay } from './ingest-day.js';
 import { ingestOddsHistoryHandicap } from './odds-history.js';
 import { archiveDates, day, dayOffset } from './observation.js';
@@ -6,13 +7,14 @@ import { archiveDates, day, dayOffset } from './observation.js';
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
 const refreshQueue = 'odds-refresh-calendar';
 const handicapQueue = 'odds-history-ah-zero';
+const footyCheckQueue = 'odds-footycheck';
 const oddsHistoryStart = '2026-10-19';
 
 export async function registerWebJobs(
   boss,
   provider,
   store,
-  { archiveDate, oddsHistory, now = () => new Date(), log = console.log } = {},
+  { archiveDate, oddsHistory, footyCheck, now = () => new Date(), log = console.log } = {},
 ) {
   const ingestQueue = archiveDate
     ? `odds-ingest-pilot-${provider.name}-${archiveDate}`
@@ -119,6 +121,23 @@ export async function registerWebJobs(
     await boss.work(calendarQueue, () => queueHandicapDates());
     await boss.schedule(calendarQueue, '5 3 * * *', {}, { missed: 'once', tz: 'UTC' });
     await queueHandicapDates();
+  }
+
+  if (!archiveDate) {
+    await boss.createQueue(footyCheckQueue, {
+      policy: 'exclusive', retryLimit: 4, retryDelay: 60, retryBackoff: true, expireInSeconds: 900,
+    });
+    if (footyCheck) {
+      await boss.work(footyCheckQueue, async ([job]) => {
+        const today = day(now());
+        const counts = await collectFootyCheck(footyCheck, store, dayOffset(today, -2), dayOffset(today, 1), { signal: job.signal });
+        log(JSON.stringify({ event: 'web_footycheck_odds', jobId: job.id, ...counts }));
+      });
+      await boss.schedule(footyCheckQueue, '15 * * * *', {}, { missed: 'once', tz: 'UTC' });
+      await boss.send(footyCheckQueue, {});
+    } else {
+      await boss.unschedule(footyCheckQueue);
+    }
   }
 
   await boss.work(ingestQueue, { groupConcurrency: 1 }, ingest);

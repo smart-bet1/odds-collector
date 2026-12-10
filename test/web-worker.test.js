@@ -315,3 +315,73 @@ test('a completed PrimaTips import queues the handicap immediately and reconcili
     await pool.end();
   }
 });
+
+test('FootyCheck runs beside PrimaTips and stores the same dated snapshot only once', {
+  skip: !connectionString,
+  timeout: 35000,
+}, async () => {
+  const pool = new pg.Pool({ connectionString });
+  const boss = new PgBoss({ connectionString, schema: 'odds_collector_jobs', createSchema: false });
+  try {
+    await prepareWebSchema(pool);
+    await boss.start();
+    const store = createWebStore(pool);
+    const date = '2026-12-05';
+    const fixture = {
+      externalId: `footycheck-test-${randomUUID()}`, sourceUrl: 'https://primatips.com/match/footycheck-test',
+      fixtureDate: date, competition: '2-bundesliga-germany', homeTeam: 'Hannover 96', awayTeam: 'Hertha Berlin',
+      kickoffAt: new Date(`${date}T19:30:00Z`), score: { home: 3, away: 3 }, quotes: [],
+    };
+    await store.save('primatips', fixture, { kind: 'archive', key: `archive:${date}` });
+    const { rows: [primary] } = await pool.query('SELECT id FROM odds_collector.fixture WHERE external_id = $1', [fixture.externalId]);
+    const snapshot = {
+      ...fixture, externalId: '1576254', sourceUrl: 'https://footycheck.com/football/match/hannover-96-vs-hertha-bsc-2026-12-05/1576254/',
+      awayTeam: 'Hertha BSC', bookmaker: 'Bet365', providerObservedAt: new Date('2026-11-29T03:41:12Z'),
+      quotes: [
+        ['1x2', '', 'home'], ['1x2', '', 'draw'], ['1x2', '', 'away'],
+        ['asian_handicap', '0', 'home'], ['asian_handicap', '0', 'away'],
+        ['totals', '2.5', 'over'], ['totals', '2.5', 'under'], ['btts', '', 'yes'], ['btts', '', 'no'],
+      ].map(([market, line, selection]) => ({ market, line, selection, price: '1.90' })),
+    };
+    const runs = [];
+    await registerWebJobs(boss, { name: 'footycheck-test-primary', async *fixtures() {} }, {
+      ...store, completedArchiveDays: async () => archiveDates(date),
+    }, {
+      now: () => new Date(date),
+      footyCheck: {
+        calendarDates: async () => new Set([date]),
+        calendar: async () => [snapshot],
+        odds: async () => snapshot,
+      },
+      log(message) {
+        const update = JSON.parse(message);
+        if (update.event === 'web_footycheck_odds') runs.push(update);
+      },
+    });
+    assert.equal((await boss.getSchedule('odds-footycheck')).cron, '15 * * * *');
+    assert.equal((await boss.getSchedule('odds-refresh-calendar')).cron, '0 * * * *');
+    await waitFor(() => runs.length === 1);
+    assert.equal(runs[0].savedPrices, 9);
+    assert.equal(runs[0].leagues['2-bundesliga-germany'].addedComplete, 1);
+    await waitFor(async () => {
+      const [job] = await boss.findJobs('odds-footycheck', { id: runs[0].jobId });
+      return job?.state === 'completed';
+    });
+    await boss.send('odds-footycheck', {});
+    await waitFor(() => runs.length === 2);
+    assert.equal(runs[1].savedPrices, 0);
+    assert.equal(runs[1].leagues['2-bundesliga-germany'].completeBefore, 1);
+    const { rows: [capture] } = await pool.query(`
+      SELECT fixture_id, bookmaker, quote_phase, provider_observed_at, capture_kind
+      FROM odds_collector.fixture_capture WHERE source_url = $1
+    `, [snapshot.sourceUrl]);
+    assert.equal(capture.fixture_id, primary.id);
+    assert.equal(capture.bookmaker, 'Bet365');
+    assert.equal(capture.quote_phase, null);
+    assert.equal(capture.provider_observed_at.toISOString(), snapshot.providerObservedAt.toISOString());
+    assert.equal(capture.capture_kind, 'archive');
+  } finally {
+    await boss.stop();
+    await pool.end();
+  }
+});

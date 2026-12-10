@@ -32,7 +32,7 @@ export const closingQuote = (raw) => {
 
 export function createHtmlReader(source, fetchPage) {
   let nextRequestAt = 0;
-  return async (url, signal) => {
+  return async (url, signal, { allowNotFound = false } = {}) => {
     signal.throwIfAborted();
     while (nextRequestAt > Date.now()) {
       await delay(Math.min(60_000, nextRequestAt - Date.now()), undefined, {
@@ -53,6 +53,7 @@ export function createHtmlReader(source, fetchPage) {
     }
     if (!response.ok) {
       await response.body?.cancel();
+      if (allowNotFound && response.status === 404) return;
       throw new Error(`${source} HTTP ${response.status} for ${url}`);
     }
     return response.text();
