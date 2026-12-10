@@ -77,7 +77,8 @@ export function readUpcomingHandicap(html, receivedAt) {
     };
     const parsed = offer.safeParse(raw);
     if (!parsed.success || parsed.data.odds_updated_at > receivedAt) {
-      return [{ ...fixture, quotes: [] }];
+      const unpublished = [raw.ah_line, raw.ah_home, raw.ah_away, raw.ah_book].includes(null);
+      return [{ ...fixture, quotes: [], rejected: !unpublished }];
     }
     const { ah_line, ah_home, ah_away, ah_book } = parsed.data;
     const line = String(ah_line);
@@ -125,6 +126,7 @@ export async function ingestUpcomingHandicap(provider, store, jobId, signal, now
   const capture = { kind: 'refresh', key: `asian-odds-portal:refresh:${jobId}` };
   const counts = {
     offers: offers.filter(({ quotes }) => quotes.length === 2).length,
+    rejected: offers.filter(({ rejected }) => rejected).length,
     matched: 0, readyWritten: 0, prices: 0,
   };
 

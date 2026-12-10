@@ -43,9 +43,13 @@ test('keeps valid named prices and recognizes identity without a good offer', ()
   ]);
   assert.equal(offer.sourceUrl, origin + '#fixture-mt_155194700');
   assert.equal(offer.bookmaker, 'bet365');
-  assert.deepEqual(readUpcomingHandicap(page({ ...record, ah_away: null }), now)[0].quotes, []);
+  const [unpublished] = readUpcomingHandicap(page({ ...record, ah_away: null }), now);
+  assert.deepEqual(unpublished.quotes, []);
+  assert.equal(unpublished.rejected, false);
   assert.deepEqual(readUpcomingHandicap(page({ ...record, ah_line: -0.3 }), now)[0].quotes, []);
-  assert.deepEqual(readUpcomingHandicap(page({ ...record, ah_away: 1 }), now)[0].quotes, []);
+  const [badPrice] = readUpcomingHandicap(page({ ...record, ah_away: 1 }), now);
+  assert.deepEqual(badPrice.quotes, []);
+  assert.equal(badPrice.rejected, true);
   assert.deepEqual(
     readUpcomingHandicap(page({ ...record, odds_updated_at: kickoff.toISOString() }), now)[0].quotes,
     [],
@@ -74,7 +78,7 @@ test('keeps canonical fixture identity and ignores ambiguous, shifted and revers
   };
   const provider = { upcoming: async () => offers };
   const run = () => ingestUpcomingHandicap(provider, store, 'job', AbortSignal.timeout(1000), () => now);
-  assert.deepEqual(await run(), { offers: 1, matched: 1, readyWritten: 1, prices: 2 });
+  assert.deepEqual(await run(), { offers: 1, rejected: 0, matched: 1, readyWritten: 1, prices: 2 });
   const [[saved, matched, capture]] = writes;
   assert.equal(saved.quotes.length, 2);
   assert.equal(matched, fixture);
