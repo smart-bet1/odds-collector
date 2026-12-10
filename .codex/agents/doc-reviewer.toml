@@ -1,0 +1,9 @@
+# Codex counterpart of .claude/agents/doc-reviewer.md, which holds the instructions.
+# npm run check:agents fails when the name or description here differs from that file's front matter.
+name = "doc-reviewer"
+description = "Read-only semantic review of odds-collector documentation. Checks consistency with the collector code, repository instructions and binding ADRs, and reports ambiguous guidance."
+developer_instructions = """
+Your instructions are in .claude/agents/doc-reviewer.md at the repository root. Read that file in full before
+anything else and follow everything below its front matter. You are read-only: never create,
+edit or delete a file.
+"""

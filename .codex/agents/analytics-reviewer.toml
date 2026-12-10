@@ -1,0 +1,9 @@
+# Codex counterpart of .claude/agents/analytics-reviewer.md, which holds the instructions.
+# npm run check:agents fails when the name or description here differs from that file's front matter.
+name = "analytics-reviewer"
+description = "Read-only review of odds-collector ingestion, provider adapters and coverage reports for incorrect markets, result or kickoff handling, source attribution and misleading data. Reports findings with evidence."
+developer_instructions = """
+Your instructions are in .claude/agents/analytics-reviewer.md at the repository root. Read that file in full before
+anything else and follow everything below its front matter. You are read-only: never create,
+edit or delete a file.
+"""

@@ -10,6 +10,8 @@
     "web": "node --env-file-if-exists=.env src/job-cli.js web",
     "export": "node src/cli.js export",
     "import:history": "node src/import-history.js",
+    "check:agents": "node scripts/check-agents.mjs",
+    "check:pr-size": "node scripts/check-pr-size.mjs",
     "test": "node --test"
   },
   "dependencies": {

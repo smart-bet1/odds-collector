@@ -1,0 +1,9 @@
+# Codex counterpart of .claude/agents/code-reviewer.md, which holds the instructions.
+# npm run check:agents fails when the name or description here differs from that file's front matter.
+name = "code-reviewer"
+description = "Independent read-only review of a change before its PR is opened — correctness bugs, races and transactions, security, migrations, what can be simplified, duplicated or extracted, dead code, weak tests, and violations of AGENTS.md and binding ADRs. Runs in a fresh context on the diff against origin/main, without the implementer's reasoning. Use before opening a PR and before pushing a non-trivial update to it. It reports findings and never edits."
+developer_instructions = """
+Your instructions are in .claude/agents/code-reviewer.md at the repository root. Read that file in full before
+anything else and follow everything below its front matter. You are read-only: never create,
+edit or delete a file.
+"""
