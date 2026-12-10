@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Verifies the agent-instruction layout described in AGENTS.md "Skills and Subagents".
+// Verifies the agent-instruction layout described in AGENTS.md.
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -89,6 +89,10 @@ for (const file of existsSync(codexDir)
   : []) {
   if (!claudeAgents.has(file.slice(0, -5)))
     errors.push(`.codex/agents/${file}: no matching .claude/agents/*.md`);
+}
+
+if (!claudeAgents.has("code-reviewer")) {
+  errors.push(".claude/agents/code-reviewer.md: missing reviewer used by linear-dev-flow");
 }
 
 if (errors.length) {

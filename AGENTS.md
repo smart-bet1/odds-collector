@@ -29,7 +29,8 @@ Stop if the profile or repository is wrong.
 ## Skills, reviews and checks
 
 - `.agents/skills/` holds the skills for both clients. Claude Code uses symlinks in `.claude/skills/`.
-  Codex counterparts in `.codex/agents/` point to the reviewer instructions in `.claude/agents/`.
+- The read-only [code-reviewer](.claude/agents/code-reviewer.md) covers collector data, code and
+  docs. The Codex agent points to the same instructions.
 - Use [dependency-upgrade](.agents/skills/dependency-upgrade/SKILL.md) for package version changes.
 - Run `npm run check:agents` and `npm test` on Node from `.nvmrc`. For database changes run the
   suite with `ODDS_TEST_DATABASE_URL` set to a fresh disposable PostgreSQL database for each run,

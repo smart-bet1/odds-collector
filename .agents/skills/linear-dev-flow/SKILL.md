@@ -32,10 +32,9 @@ description: Run the odds-collector development workflow for any requested chang
   Node version in `.nvmrc`. For database behavior use `ODDS_TEST_DATABASE_URL` with a fresh
   disposable PostgreSQL 17 database per run, as in the Image workflow. Record any skips.
 - For substantive changes, especially implementation, CI or agent instructions, get a fresh
-  read-only `code-reviewer` review. Use `analytics-reviewer` for ingestion, provider or coverage
-  logic and `adr-validator` for architecture or dependency decisions as applicable. Run at most
-  one reviewer at a time. If review is unavailable, inspect the diff yourself and disclose it.
-  Fix blockers and recheck the change before pushing.
+  read-only `code-reviewer` review with the issue criteria and diff. The same reviewer checks
+  collector data, documentation and ADRs when affected. If independent review is unavailable,
+  inspect the diff yourself and disclose it. Fix blockers and recheck before pushing.
 
 ## Deliver
 

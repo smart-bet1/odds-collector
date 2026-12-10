@@ -1,9 +1,0 @@
-# Codex counterpart of .claude/agents/adr-validator.md, which holds the instructions.
-# npm run check:agents fails when the name or description here differs from that file's front matter.
-name = "adr-validator"
-description = "Read-only check that code and configuration comply with binding ADRs in docs/adr/, and that a change which needs an ADR has one. Use before opening a PR that touches architecture, dependencies, data providers, datastores or the Smart Bet import contract, or on request for a compliance report. It reports findings and never edits."
-developer_instructions = """
-Your instructions are in .claude/agents/adr-validator.md at the repository root. Read that file in full before
-anything else and follow everything below its front matter. You are read-only: never create,
-edit or delete a file.
-"""

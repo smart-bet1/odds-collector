@@ -10,12 +10,9 @@ Linear: SMA-
 
 - Checks run and their result (tests, dry runs or coverage queries)
 
-## Reviews
+## Review
 
-- [ ] `code-reviewer` run for substantive implementation, CI or workflow changes
-- [ ] `analytics-reviewer` run (required for ingestion, provider adapters or coverage measurements)
-- [ ] `adr-validator` run (for architecture, dependencies or provider decisions)
-- Note self-review if an independent reviewer was unavailable, or say when reviews are inapplicable.
+- Record the `code-reviewer` result for substantive changes, or note self-review if unavailable.
 
 ## Risk / Rollout
 
