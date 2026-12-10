@@ -1,0 +1,141 @@
+import { z } from 'zod';
+import { createHtmlReader, priceSchema } from './html.js';
+
+const url = 'https://asianoddsportal.com/?day=week';
+const competitions = new Map([
+  ['England:Premier League', 'premier-league-england'],
+  ['Germany:2. Bundesliga', '2-bundesliga-germany'],
+]);
+
+const primaTipsNames = new Map([
+  ['AFC Bournemouth', 'Bournemouth'],
+  ['Brighton & Hove Albion', 'Brighton'],
+  ['Leeds United', 'Leeds Utd'],
+  ['Manchester United', 'Manchester Utd'],
+  ['Newcastle United', 'Newcastle Utd'],
+  ['Tottenham Hotspur', 'Tottenham'],
+  ['1. FC Magdeburg', 'Magdeburg'],
+  ['1. FC Nürnberg', 'Nurnberg'],
+  ['Arminia Bielefeld', 'Arm. Bielefeld'],
+  ['1. FC Kaiserslautern', 'Kaiserslautern'],
+  ['Eintracht Braunschweig', 'E. Braunschweig'],
+  ['Karlsruher SC', 'Karlsruher'],
+  ['Hertha BSC', 'Hertha Berlin'],
+  ['SG Dynamo Dresden', 'Dynamo Dresden'],
+  ['VfL Osnabrück', 'Osnabruck'],
+  ['FC St. Pauli', 'Sankt Pauli'],
+  ['VfL Bochum 1848', 'Bochum'],
+  ['1. FC Heidenheim', 'Heidenheim'],
+  ['SpVgg Greuther Fürth', 'Greuther Furth'],
+  ['VfL Wolfsburg', 'Wolfsburg'],
+]);
+
+const timestamp = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+const identity = z.object({
+  kickoff_utc: timestamp,
+  home_team: z.string().min(1).max(128),
+  away_team: z.string().min(1).max(128),
+});
+const offer = z.object({
+  ah_line: z.number().refine((value) => Number.isSafeInteger(value * 4)),
+  ah_home: z.number().transform(String).pipe(priceSchema),
+  ah_away: z.number().transform(String).pipe(priceSchema),
+  ah_book: z.enum(['Bet365', 'Pinnacle']),
+  odds_updated_at: timestamp,
+});
+
+export function readUpcomingHandicap(html, receivedAt) {
+  // Read only the pre-match collection in the public page payload, without executing its script.
+  const upcoming = /\bupcoming:\$R\[\d+\]=\[(.*?)\],\w+:/s.exec(html)?.[1];
+  if (upcoming === undefined) throw new Error('AsianOddsPortal upcoming structure missing');
+  const records = [...upcoming.matchAll(/\$R\[\d+\]=\{id:"(mt_\d+)",([^{}]*)\}/g)];
+  if (records.length !== [...upcoming.matchAll(/\$R\[\d+\]=/g)].length) {
+    throw new Error('Unparsed AsianOddsPortal upcoming records');
+  }
+
+  const seen = new Set();
+  return records.flatMap(([, externalId, fields]) => {
+    if (seen.has(externalId)) throw new Error('AsianOddsPortal duplicate upcoming fixture');
+    seen.add(externalId);
+    const raw = Object.fromEntries([...fields.matchAll(
+      /(?:^|,)([a-z_]+):("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|null)(?=,|$)/g,
+    )].map(([, key, value]) => [key, JSON.parse(value)]));
+    if (typeof raw.country !== 'string' || typeof raw.competition !== 'string') {
+      throw new Error('AsianOddsPortal upcoming league missing');
+    }
+    const competition = competitions.get(`${raw.country}:${raw.competition}`);
+    if (!competition) return [];
+    const { kickoff_utc: kickoffAt, home_team: homeTeam, away_team: awayTeam } = identity.parse(raw);
+    if (receivedAt >= kickoffAt) return [];
+    const fixture = {
+      externalId,
+      competition,
+      kickoffAt,
+      homeTeam,
+      awayTeam,
+      sourceUrl: `${url}#fixture-${externalId}`,
+    };
+    const parsed = offer.safeParse(raw);
+    if (!parsed.success || parsed.data.odds_updated_at > receivedAt) {
+      return [{ ...fixture, quotes: [] }];
+    }
+    const { ah_line, ah_home, ah_away, ah_book } = parsed.data;
+    const line = String(ah_line);
+    return [{
+      ...fixture,
+      bookmaker: ah_book.toLowerCase(),
+      quotes: [
+        { market: 'asian_handicap', line, selection: 'home', price: ah_home },
+        { market: 'asian_handicap', line, selection: 'away', price: ah_away },
+      ],
+    }];
+  });
+}
+
+export function createAsianOddsPortalProvider(fetchPage = fetch) {
+  const get = createHtmlReader('AsianOddsPortal', fetchPage);
+  return {
+    async upcoming(signal, now) {
+      return readUpcomingHandicap(await get(url, signal), now());
+    },
+  };
+}
+
+function fixtureKey({ competition, kickoffAt, homeTeam, awayTeam }, names) {
+  return JSON.stringify([
+    competition,
+    kickoffAt.toISOString(),
+    names?.get(homeTeam) ?? homeTeam,
+    names?.get(awayTeam) ?? awayTeam,
+  ]);
+}
+
+function uniqueMatches(fixtures, names) {
+  const byKey = new Map();
+  for (const fixture of fixtures) {
+    const key = fixtureKey(fixture, names);
+    byKey.set(key, byKey.has(key) ? null : fixture);
+  }
+  return byKey;
+}
+
+export async function ingestUpcomingHandicap(provider, store, jobId, signal, now) {
+  const offers = await provider.upcoming(signal, now);
+  const primary = uniqueMatches(await store.upcomingPrimaTips());
+  const capture = { kind: 'refresh', key: `asian-odds-portal:refresh:${jobId}` };
+  const counts = {
+    offers: offers.filter(({ quotes }) => quotes.length === 2).length,
+    matched: 0, readyWritten: 0, prices: 0,
+  };
+
+  for (const [key, offer] of uniqueMatches(offers, primaTipsNames)) {
+    signal.throwIfAborted();
+    const fixture = primary.get(key);
+    if (offer?.quotes.length !== 2 || !fixture || now() >= fixture.kickoffAt) continue;
+    counts.matched += 1;
+    const prices = await store.saveUpcomingHandicap(offer, fixture, capture);
+    counts.prices += prices;
+    if (prices === 2 && fixture.hasCoreMarkets) counts.readyWritten += 1;
+  }
+  return counts;
+}

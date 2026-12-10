@@ -118,7 +118,7 @@ function kickoffTime(date, localTime, zone) {
   return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
-export function readCalendar(html, date) {
+export function readCalendar(html, date, { allowUnpublished = false } = {}) {
   const requestedDate = new Date(`${date}T00:00:00Z`);
   const label = shortDate.format(requestedDate);
   const datedTitle = html.includes(`<title>Football Tips for ${label} | PrimaTips.com</title>`);
@@ -128,6 +128,9 @@ export function readCalendar(html, date) {
     throw new Error(`PrimaTips calendar date mismatch for ${date}`);
   }
   if (!html.includes('<div class="game-head">')) {
+    if (allowUnpublished && html.includes('<div class="no-data">No matches for the selected&nbsp;date!</div>')) {
+      return [];
+    }
     throw new Error(`PrimaTips calendar structure missing for ${date}`);
   }
   const fixtureLinks = new Set(
@@ -165,7 +168,7 @@ export function readCalendar(html, date) {
   return [...fixtures.values()];
 }
 
-export function readFixture(html, date, fixture) {
+export function readFixture(html, date, fixture, { refresh = false, now = () => new Date() } = {}) {
   const [year, month, day] = date.split('-');
   const league = competitions[fixture.competition];
   const title = html.match(/<h1 class="game-league">([^<]+)/)?.[1]?.trim();
@@ -177,6 +180,8 @@ export function readFixture(html, date, fixture) {
       html,
     );
   const localTime = html.match(/\((\d{2}:\d{2})&nbsp;local time\)/)?.[1];
+  const kickoffAt = kickoffTime(date, localTime, league.zone);
+  const readPrematchQuotes = !refresh || (kickoffAt && kickoffAt > now() && !fixture.score);
   return {
     ...fixtureSchema.parse({
       externalId: fixture.externalId,
@@ -186,9 +191,9 @@ export function readFixture(html, date, fixture) {
     sourceUrl: fixture.sourceUrl,
     competition: fixture.competition,
     fixtureDate: date,
-    kickoffAt: kickoffTime(date, localTime, league.zone),
+    kickoffAt,
     score: fixture.score,
-    quotes: readQuotes(html),
+    quotes: readPrematchQuotes ? readQuotes(html) : [],
   };
 }
 
@@ -196,10 +201,10 @@ export function createPrimaTipsProvider(fetchPage = fetch) {
   const get = createHtmlReader('PrimaTips', fetchPage);
   return {
     name: 'primatips',
-    async *fixtures(date, signal) {
+    async *fixtures(date, signal, options) {
       const listing = await get(`${origin}/tips/${date}`, signal);
-      for (const fixture of readCalendar(listing, date)) {
-        yield readFixture(await get(fixture.sourceUrl, signal), date, fixture);
+      for (const fixture of readCalendar(listing, date, { allowUnpublished: options?.refresh })) {
+        yield readFixture(await get(fixture.sourceUrl, signal), date, fixture, options);
       }
     },
   };

@@ -64,6 +64,28 @@ describe('PrimaTips', () => {
     );
   });
 
+  it('allows an explicit unpublished calendar for refresh while protecting archive completion', () => {
+    const unpublished = calendar.split('  <div')[0] +
+      '<div class="no-data">No matches for the selected&nbsp;date!</div>';
+    assert.deepEqual(readCalendar(unpublished, date, { allowUnpublished: true }), []);
+    assert.throws(() => readCalendar(unpublished, date), /calendar structure missing/);
+    assert.throws(
+      () => readCalendar(unpublished.replace('no-data', 'wrong'), date, { allowUnpublished: true }),
+      /calendar structure missing/,
+    );
+  });
+
+  it('reads finished refresh scores without parsing their odds', () => {
+    const [fixture] = readCalendar(calendar, date);
+    const page = fixturePage.replace('1.80', '1.00');
+    const capture = readFixture(page, date, fixture, {
+      refresh: true, now: () => new Date('2025-03-16T15:00:00Z'),
+    });
+    assert.deepEqual(capture.score, { home: 0, away: 0 });
+    assert.deepEqual(capture.quotes, []);
+    assert.throws(() => readFixture(page, date, fixture));
+  });
+
   it('rejects a wrong calendar day, a switched fixture day and an impossible price', () => {
     assert.throws(() => readCalendar(calendar, '2025-03-17'), /calendar date mismatch/);
     const [fixture] = readCalendar(calendar, date);
