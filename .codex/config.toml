@@ -1,0 +1,6 @@
+[mcp_servers.linear-smartbet]
+url = "https://mcp.linear.app/mcp"
+
+[mcp_servers.linear]
+url = "https://mcp.linear.app/mcp"
+enabled = false
