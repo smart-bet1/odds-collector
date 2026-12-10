@@ -50,6 +50,10 @@ test('keeps valid named prices and recognizes identity without a good offer', ()
   const [badPrice] = readUpcomingHandicap(page({ ...record, ah_away: 1 }), now);
   assert.deepEqual(badPrice.quotes, []);
   assert.equal(badPrice.rejected, true);
+  const [excessPrecision] = readUpcomingHandicap(
+    page(record).replace('ah_home:1.975', 'ah_home:1.97500000000000001'), now,
+  );
+  assert.equal(excessPrecision.rejected, true);
   assert.deepEqual(
     readUpcomingHandicap(page({ ...record, odds_updated_at: kickoff.toISOString() }), now)[0].quotes,
     [],

@@ -36,10 +36,12 @@ const identity = z.object({
   home_team: z.string().min(1).max(128),
   away_team: z.string().min(1).max(128),
 });
+const decimalFields = new Set(['ah_line', 'ah_home', 'ah_away']);
 const offer = z.object({
-  ah_line: z.number().refine((value) => Number.isSafeInteger(value * 4)),
-  ah_home: z.number().transform(String).pipe(priceSchema),
-  ah_away: z.number().transform(String).pipe(priceSchema),
+  ah_line: z.string().regex(/^-?\d+(?:\.(?:0+|(?:25|5|75)0*))?$/)
+    .transform(Number).refine((value) => Number.isSafeInteger(value * 4)),
+  ah_home: priceSchema,
+  ah_away: priceSchema,
   ah_book: z.enum(['Bet365', 'Pinnacle']),
   odds_updated_at: timestamp,
 });
@@ -59,7 +61,10 @@ export function readUpcomingHandicap(html, receivedAt) {
     seen.add(externalId);
     const raw = Object.fromEntries([...fields.matchAll(
       /(?:^|,)([a-z_]+):("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|null)(?=,|$)/g,
-    )].map(([, key, value]) => [key, JSON.parse(value)]));
+    )].map(([, key, value]) => [
+      key,
+      decimalFields.has(key) && value !== 'null' ? value : JSON.parse(value),
+    ]));
     if (typeof raw.country !== 'string' || typeof raw.competition !== 'string') {
       throw new Error('AsianOddsPortal upcoming league missing');
     }
