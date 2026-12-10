@@ -122,9 +122,23 @@ test('keeps archive writes append-only and idempotent on the stored fixture', {
       ...primary, externalId: 'sma-142-late', homeTeam: 'Other home',
     };
     await store.save('primatips', { ...lateOnly, quotes: lateOnly.quotes.slice(0, 5) }, archive);
-    await store.save('primatips', { ...lateOnly, quotes: lateOnly.quotes.slice(5) }, {
-      kind: 'refresh', key: 'refresh:sma-142-after-kickoff',
-    });
+    // Legacy refresh captures may predate the collector's pre-kickoff write guard.
+    const { rows: [legacy] } = await pool.query(`
+      INSERT INTO odds_collector.fixture_capture (
+        fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
+        home_goals, away_goals, capture_kind, capture_key
+      )
+      SELECT c.fixture_id, c.source_url, c.competition, c.fixture_date, c.kickoff_at,
+             c.home_team, c.away_team, c.home_goals, c.away_goals,
+             'refresh', 'refresh:sma-142-after-kickoff'
+      FROM odds_collector.fixture_capture c JOIN odds_collector.fixture f ON f.id = c.fixture_id
+      WHERE f.provider = 'primatips' AND f.external_id = $1 AND c.capture_key = $2
+      RETURNING id
+    `, [lateOnly.externalId, archive.key]);
+    await pool.query(`
+      INSERT INTO odds_collector.odds (capture_id, market, line, selection, price)
+      VALUES ($1, 'btts', '', 'yes', '1.65'), ($1, 'btts', '', 'no', '2.10')
+    `, [legacy.id]);
     const [late] = (await store.primaryArchive(start, end)).filter(({ homeTeam }) => homeTeam === 'Other home');
     assert.deepEqual(late.coreMarkets.sort(), ['1x2', 'totals']);
     const [target] = (await store.primaryArchive(start, end)).filter(({ homeTeam, awayTeam }) =>
