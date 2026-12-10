@@ -50,7 +50,8 @@ defines the integration.
 - **Smart Bet** owns analytics, strategies, product APIs, permissions and UI. Keep those rules in
   Smart Bet. Keep raw captures and provider-specific formats inside the collector.
 - Change internal schemas and collectors independently while the read contract stays compatible.
-  Publish incompatible changes under a new contract version before consumers switch.
+  Verify the published contract against a disposable database before shipping.
+  Publish incompatible changes under a new version and keep the old one until consumers switch.
 - Until cutover, the legacy Smart Bet importer is the canonical writer. Keep the existing read
   path compatible for rollout and rollback. Preserve fixture, team and championship IDs when
   ownership moves, with only one canonical writer active.
