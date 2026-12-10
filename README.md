@@ -7,9 +7,10 @@
 ```sh
 npm run collect -- --date YYYY-MM-DD
 npm run collect -- --date YYYY-MM-DD --fixtures-only
-node src/cli.js export --kind fixtures > fixtures.jsonl
-node src/cli.js export --kind odds > odds.jsonl
-node src/cli.js export --kind raw > raw.jsonl
+node src/cli.ts export --kind fixtures > fixtures.jsonl
+node src/cli.ts export --kind odds > odds.jsonl
+node src/cli.ts export --kind raw > raw.jsonl
+npm run typecheck
 npm test
 ```
 
@@ -66,7 +67,7 @@ sudo systemctl enable --now odds-collector-{line,results,health}.timer
 systemctl list-timers 'odds-collector-*'
 ```
 
-Для резервной копии работающей базы использовать SQLite Backup API или команду `.backup` из `sqlite3`. Проверка восстановления читает матчи и коэффициенты в новом файле базы. Тест в `test/jobs.test.js` воспроизводит эту проверку.
+Для резервной копии работающей базы использовать SQLite Backup API или команду `.backup` из `sqlite3`. Проверка восстановления читает матчи и коэффициенты в новом файле базы. Тест в `test/jobs.test.ts` воспроизводит эту проверку.
 
 ## Веб-сбор в PostgreSQL
 
@@ -100,7 +101,7 @@ sudo journalctl -u odds-collector-web-deploy.service -n 30
 Команда сверяет публичные страницы [AsianOddsPortal](https://asianoddsportal.com/history/premier-league) с сохранёнными матчами АПЛ и 2. Bundesliga по лиге, командам, точному старту и итоговому счёту. Обе цены закрывающей линии берутся из одной записи. Имя букмекера берётся из той же записи, если оно указано.
 
 ```sh
-node --env-file-if-exists=.env src/web/asian-handicap-cli.js \
+node --env-file-if-exists=.env src/web/asian-handicap-cli.ts \
   --from 2021-12-10 --to 2026-12-06
 ```
 

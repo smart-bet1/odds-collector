@@ -1,9 +1,9 @@
 import { parseArgs } from 'node:util';
 import pg from 'pg';
 import { z } from 'zod';
-import { backfillAsianHandicap, createAsianOddsArchive } from './asian-odds-portal-archive.js';
-import { day } from './observation.js';
-import { createWebStore } from './store.js';
+import { backfillAsianHandicap, createAsianOddsArchive } from './asian-odds-portal-archive.ts';
+import { day } from './observation.ts';
+import { createWebStore } from './store.ts';
 
 async function main() {
   const { values } = parseArgs({
@@ -37,6 +37,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({ event: 'asian_handicap_backfill_failed', error: error.message }));
+  console.error(JSON.stringify({ event: 'asian_handicap_backfill_failed', error: error instanceof Error ? error.message : String(error) }));
   process.exitCode = 1;
 });

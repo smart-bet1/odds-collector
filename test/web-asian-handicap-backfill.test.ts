@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import pg from 'pg';
-import { createWebStore, prepareWebSchema } from '../src/web/store.js';
-import { createAsianOddsArchive, readArchivePage, backfillAsianHandicap } from '../src/web/asian-odds-portal-archive.js';
+import { createWebStore, prepareWebSchema } from '../src/web/store.ts';
+import { createAsianOddsArchive, readArchivePage, backfillAsianHandicap } from '../src/web/asian-odds-portal-archive.ts';
 
 const row = {
   id: 'mt_511586372', competition_id: 'comp_0406', competition: '2. Bundesliga', country: 'Germany',

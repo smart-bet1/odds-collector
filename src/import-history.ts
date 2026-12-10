@@ -32,7 +32,7 @@ if (values.help) {
 }
 
 const { from, until, offline } = values
-function isCalendarDate(value) {
+function isCalendarDate(value: string) {
   const parsed = new Date(value)
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(parsed.getTime())
     && parsed.toISOString().slice(0, 10) === value
@@ -48,22 +48,23 @@ const cacheDirectory = join(outputDirectory, 'cache')
 mkdirSync(cacheDirectory, { recursive: true })
 const staging = mkdtempSync(join(outputDirectory, '.import-'))
 
-function csvFields(line) {
+function csvFields(line: string) {
   const field = /(?:"((?:[^"]|"")*)"|([^",]*))(,|$)/y
   const result = []
   for (;;) {
     const token = field.exec(line)
     if (!token) throw new Error('Invalid CSV field')
     const [, quoted, plain, separator] = token
-    result.push(quoted === undefined ? plain : quoted.replaceAll('""', '"'))
+    result.push(quoted === undefined ? (plain ?? '') : quoted.replaceAll('""', '"'))
     if (!separator) return result
   }
 }
 
-async function* csvFromZip(archive, entries, table) {
+async function* csvFromZip(archive: string, entries: string[], table: string): AsyncGenerator<Record<string, string>> {
   const matches = entries.filter(entry => basename(entry) === `${table}.csv`)
-  if (matches.length !== 1) throw new Error(`Expected one ${table}.csv in ${archive}`)
-  const child = spawn('unzip', ['-p', archive, matches[0]], {
+  const [entry] = matches
+  if (entry === undefined || matches.length !== 1) throw new Error(`Expected one ${table}.csv in ${archive}`)
+  const child = spawn('unzip', ['-p', archive, entry], {
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   const finished = once(child, 'close')
@@ -78,7 +79,7 @@ async function* csvFromZip(archive, entries, table) {
         continue
       }
       if (fields.length !== columns.length) throw new Error(`Invalid row in ${table}.csv`)
-      yield Object.fromEntries(columns.map((column, index) => [column, fields[index]]))
+      yield Object.fromEntries(columns.map((column, index) => [column, fields[index] ?? '']))
     }
     const [exitCode] = await finished
     if (exitCode !== 0 || !columns) throw new Error(`Could not read ${table}.csv from ${archive}`)
@@ -88,7 +89,7 @@ async function* csvFromZip(archive, entries, table) {
   }
 }
 
-function download(sourceUrl) {
+function download(sourceUrl: string) {
   const name = basename(new URL(sourceUrl).pathname)
   const cached = join(cacheDirectory, name)
   if (offline) {
@@ -136,15 +137,15 @@ const schema = `
   GROUP BY m.match_id;
 `
 
-function observationTime(value) {
+function observationTime(value: unknown) {
   return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
     ? Date.parse(value)
     : NaN
 }
 
-async function loadArchive(db, { sourceUrl, archive }) {
+async function loadArchive(db: DatabaseSync, { sourceUrl, archive }: ReturnType<typeof download>) {
   const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).trim().split(/\r?\n/)
-  const fixtures = new Map()
+  const fixtures = new Map<string, number>()
   const saveMatch = db.prepare(`
     INSERT INTO matches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(match_id) DO UPDATE SET
@@ -166,7 +167,7 @@ async function loadArchive(db, { sourceUrl, archive }) {
     if (day < from || day >= until) continue
     if (fixtures.has(row.op_id)) throw new Error(`Duplicate match ID ${row.op_id}`)
     fixtures.set(row.op_id, kickoff)
-    saveMatch.run(row.op_id, row.league_name, row.season, row.home_team, row.away_team,
+    saveMatch.run(row.op_id, row.league_name ?? null, row.season ?? null, row.home_team ?? null, row.away_team ?? null,
       row.home_goals ? Number(row.home_goals) : null, row.away_goals ? Number(row.away_goals) : null,
       new Date(kickoff).toISOString(), day)
   }
@@ -174,6 +175,7 @@ async function loadArchive(db, { sourceUrl, archive }) {
 
   for (const market of markets) {
     for await (const row of csvFromZip(archive, entries, market.file)) {
+      if (row.op_id === undefined) continue
       const kickoff = fixtures.get(row.op_id)
       const recordedAt = observationTime(row.close_at)
       if (!kickoff || !row.bookmaker_id || !row.bookmaker || !Number.isFinite(recordedAt) || recordedAt >= kickoff) continue

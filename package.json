@@ -6,17 +6,23 @@
     "node": ">=24"
   },
   "scripts": {
-    "collect": "node --env-file-if-exists=.env src/cli.js collect",
-    "web": "node --env-file-if-exists=.env src/job-cli.js web",
-    "export": "node src/cli.js export",
-    "import:history": "node src/import-history.js",
+    "collect": "node --env-file-if-exists=.env src/cli.ts collect",
+    "web": "node --env-file-if-exists=.env src/job-cli.ts web",
+    "export": "node src/cli.ts export",
+    "import:history": "node src/import-history.ts",
     "check:agents": "node scripts/check-agents.mjs",
     "check:pr-size": "node scripts/check-pr-size.mjs",
+    "typecheck": "tsc --noEmit",
     "test": "node --test"
   },
   "dependencies": {
     "pg": "8.23.1",
     "pg-boss": "12.40.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2"
   }
 }

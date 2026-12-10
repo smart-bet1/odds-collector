@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { createHtmlReader, priceSchema } from './html.js';
+import { createHtmlReader, priceSchema } from './html.ts';
+import type { createWebStore } from './store.ts';
+import type { Capture, FixtureIdentity, UpcomingOffer } from './types.ts';
 
 const url = 'https://asianoddsportal.com/?day=week';
 const competitions = new Map([
@@ -46,7 +48,7 @@ const offer = z.object({
   odds_updated_at: timestamp,
 });
 
-export function readUpcomingHandicap(html, receivedAt) {
+export function readUpcomingHandicap(html: string, receivedAt: Date): UpcomingOffer[] {
   // Read only the pre-match collection in the public page payload, without executing its script.
   const upcoming = /\bupcoming:\$R\[\d+\]=\[(.*?)\],\w+:/s.exec(html)?.[1];
   if (upcoming === undefined) throw new Error('AsianOddsPortal upcoming structure missing');
@@ -55,13 +57,13 @@ export function readUpcomingHandicap(html, receivedAt) {
     throw new Error('Unparsed AsianOddsPortal upcoming records');
   }
 
-  const seen = new Set();
-  return records.flatMap(([, externalId, fields]) => {
+  const seen = new Set<string>();
+  return records.flatMap<UpcomingOffer>(([, externalId = '', fields = '']) => {
     if (seen.has(externalId)) throw new Error('AsianOddsPortal duplicate upcoming fixture');
     seen.add(externalId);
-    const raw = Object.fromEntries([...fields.matchAll(
+    const raw: Record<string, unknown> = Object.fromEntries([...fields.matchAll(
       /(?:^|,)([a-z_]+):("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|null)(?=,|$)/g,
-    )].map(([, key, value]) => [
+    )].map(([, key = '', value = 'null']) => [
       key,
       decimalFields.has(key) && value !== 'null' ? value : JSON.parse(value),
     ]));
@@ -101,13 +103,13 @@ export function readUpcomingHandicap(html, receivedAt) {
 export function createAsianOddsPortalProvider(fetchPage = fetch) {
   const get = createHtmlReader('AsianOddsPortal', fetchPage);
   return {
-    async upcoming(signal, now) {
+    async upcoming(signal: AbortSignal, now: () => Date) {
       return readUpcomingHandicap(await get(url, signal), now());
     },
   };
 }
 
-function fixtureKey({ competition, kickoffAt, homeTeam, awayTeam }, names) {
+function fixtureKey({ competition, kickoffAt, homeTeam, awayTeam }: FixtureIdentity, names?: ReadonlyMap<string, string>) {
   return JSON.stringify([
     competition,
     kickoffAt.toISOString(),
@@ -116,8 +118,8 @@ function fixtureKey({ competition, kickoffAt, homeTeam, awayTeam }, names) {
   ]);
 }
 
-function uniqueMatches(fixtures, names) {
-  const byKey = new Map();
+function uniqueMatches<T extends FixtureIdentity>(fixtures: T[], names?: ReadonlyMap<string, string>) {
+  const byKey = new Map<string, T | null>();
   for (const fixture of fixtures) {
     const key = fixtureKey(fixture, names);
     byKey.set(key, byKey.has(key) ? null : fixture);
@@ -125,10 +127,16 @@ function uniqueMatches(fixtures, names) {
   return byKey;
 }
 
-export async function ingestUpcomingHandicap(provider, store, jobId, signal, now) {
+export async function ingestUpcomingHandicap(
+  provider: ReturnType<typeof createAsianOddsPortalProvider>,
+  store: Pick<ReturnType<typeof createWebStore>, 'upcomingPrimaTips' | 'saveUpcomingHandicap'>,
+  jobId: string,
+  signal: AbortSignal,
+  now: () => Date,
+) {
   const offers = await provider.upcoming(signal, now);
   const primary = uniqueMatches(await store.upcomingPrimaTips());
-  const capture = { kind: 'refresh', key: `asian-odds-portal:refresh:${jobId}` };
+  const capture: Capture = { kind: 'refresh', key: `asian-odds-portal:refresh:${jobId}` };
   const counts = {
     offers: offers.filter(({ quotes }) => quotes.length === 2).length,
     rejected: offers.filter(({ rejected }) => rejected).length,

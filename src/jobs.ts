@@ -1,16 +1,21 @@
-import { collectDate } from './collect.js';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Endpoint, readPages } from './api.ts';
+import { collectDate } from './collect.ts';
 
 const dayMs = 86_400_000;
 const jobs = {
   line: { offsets: [0, 1], endpoints: ['fixtures', 'odds'] },
   results: { offsets: [-1, 0], endpoints: ['fixtures'] },
-};
+} satisfies Record<string, { offsets: number[]; endpoints: Endpoint[] }>;
 
-export function jobDates(name, now) {
+type JobName = keyof typeof jobs;
+type JobOptions = { key: string; clock?: () => Date; fetchPages?: typeof readPages };
+
+export function jobDates(name: JobName, now: Date) {
   return jobs[name].offsets.map((offset) => new Date(now.getTime() + offset * dayMs).toISOString().slice(0, 10));
 }
 
-export async function runJob(db, name, { key, clock = () => new Date(), fetchPages }) {
+export async function runJob(db: DatabaseSync, name: JobName, { key, clock = () => new Date(), fetchPages }: JobOptions) {
   const started = clock();
   const startedAt = started.toISOString();
   db.prepare(`
@@ -34,16 +39,16 @@ export async function runJob(db, name, { key, clock = () => new Date(), fetchPag
   } catch (error) {
     db.prepare(`
       UPDATE job_state SET last_error = ? WHERE name = ? AND last_started_at = ?
-    `).run(error.message, name, startedAt);
+    `).run((error instanceof Error ? error.message : String(error)), name, startedAt);
     throw error;
   }
 }
 
-export function checkHealth(db, now, maxAgeMinutes) {
+export function checkHealth(db: DatabaseSync, now: Date, maxAgeMinutes: number) {
   const lastRun = db.prepare('SELECT last_succeeded_at, last_error FROM job_state WHERE name = ?');
   return Object.keys(jobs).map((job) => {
     const state = lastRun.get(job);
-    const lastSucceededAt = state?.last_succeeded_at ?? null;
+    const lastSucceededAt = state?.last_succeeded_at as string | null | undefined ?? null;
     const ageMinutes = lastSucceededAt ? (now.getTime() - Date.parse(lastSucceededAt)) / 60_000 : null;
     const stale = ageMinutes === null || ageMinutes > maxAgeMinutes;
     return {

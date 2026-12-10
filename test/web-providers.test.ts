@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { readWebConfig } from '../src/web/worker.js';
-import { readOddsHistoryCalendar, readOddsHistoryQuotes } from '../src/web/odds-history.js';
-import { readSgoddsCalendar, readSgoddsQuotes } from '../src/web/sgodds.js';
+import { readWebConfig } from '../src/web/worker.ts';
+import { readOddsHistoryCalendar, readOddsHistoryQuotes } from '../src/web/odds-history.ts';
+import { readSgoddsCalendar, readSgoddsQuotes } from '../src/web/sgodds.ts';
 
 it('keeps the home handicap and picks only Pinnacle closing prices', () => {
   const [fixture] = readOddsHistoryCalendar(

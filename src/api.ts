@@ -1,7 +1,17 @@
+export type Endpoint = 'fixtures' | 'odds';
+
+export type ProviderPage = { page: number; body: string; rows: unknown[]; observedAt: string };
+
+type ProviderPayload = {
+  response?: unknown;
+  errors?: unknown;
+  paging?: { current?: unknown; total?: unknown } | null;
+};
+
 const apiBase = 'https://v3.football.api-sports.io/';
 const requestTimeout = 30_000;
 
-export async function* readPages(endpoint, date, key, fetchPage = fetch) {
+export async function* readPages(endpoint: Endpoint, date: string, key: string, fetchPage = fetch): AsyncGenerator<ProviderPage> {
   let total = 1;
   for (let page = 1; page <= total; page += 1) {
     const url = new URL(endpoint, apiBase);
@@ -22,20 +32,20 @@ export async function* readPages(endpoint, date, key, fetchPage = fetch) {
 
     const body = await response.text();
     const observedAt = new Date().toISOString();
-    let payload;
+    let payload: unknown;
     try {
       payload = JSON.parse(body);
     } catch {
       throw new Error(`${endpoint}, page ${page}: invalid JSON`);
     }
 
-    const { response: rows, paging, errors } = payload ?? {};
+    const { response: rows, paging, errors } = (payload ?? {}) as ProviderPayload;
     if (!errors || typeof errors !== 'object' || Object.keys(errors).length > 0) {
       const codes = Object.keys(errors ?? {}).filter((code) => /^[\w-]{1,30}$/.test(code));
       throw new Error(`${endpoint}, page ${page}: API error (${codes.join(', ') || 'unknown'})`);
     }
     if (!Array.isArray(rows) || paging?.current !== page ||
-        !Number.isSafeInteger(paging.total) || paging.total < 0 ||
+        typeof paging.total !== 'number' || !Number.isSafeInteger(paging.total) || paging.total < 0 ||
         (paging.total < page && !(page === 1 && paging.total === 0 && rows.length === 0)) ||
         (endpoint === 'fixtures' && paging.total > 1)) {
       throw new Error(`${endpoint}, page ${page}: unexpected response or pagination`);
