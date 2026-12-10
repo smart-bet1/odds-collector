@@ -1,6 +1,6 @@
 ---
 name: dependency-upgrade
-description: Upgrade an npm dependency safely by reading its release notes and changelog between the installed and target versions, listing breaking changes, applying codemods and code fixes, and verifying. Use when bumping any package version, handling a Dependabot or Renovate PR, or when a library behaves differently from what the code expects after an install.
+description: Upgrade an odds-collector npm dependency or diagnose a behavior change after an upgrade. Review release notes, fix affected usages and verify with the collector test suite.
 ---
 
 # Dependency Upgrade

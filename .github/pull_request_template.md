@@ -8,15 +8,15 @@ Linear: SMA-
 
 ## Verification
 
-- Checks run and their result (commands, screenshots for UI)
+- Checks run and their result (tests, dry runs or coverage queries)
 
 ## Reviews
 
-- [ ] `code-reviewer` run and its findings fixed (required for any change outside `docs/`)
+- [ ] `code-reviewer` run for substantive implementation, CI or workflow changes
 - [ ] `analytics-reviewer` run (required for ingestion, provider adapters or coverage measurements)
-- [ ] `adr-validator` run (required for new dependencies, modules or cross-module imports)
-- [ ] Not applicable
+- [ ] `adr-validator` run (for architecture, dependencies or provider decisions)
+- Note self-review if an independent reviewer was unavailable, or say when reviews are inapplicable.
 
 ## Risk / Rollout
 
-- Feature flag, migration, data impact, or "no runtime impact"
+- Impact on stored data, jobs or deployment, and any flag or approval needed

@@ -1,38 +1,23 @@
-# Label Catalog
+# Labels for odds-collector
 
-Controlled labels for team `SMA`. Use only these; changing the catalog is a PR to this file plus
-the matching change in Linear. Exactly one `type:*` label per issue; `area:*` may repeat.
+Use this subset of the existing team `SMA` labels. Set one type and at least one area. Verify label
+names in Linear before writing. If a listed label is missing, report it and leave label creation
+to the team.
 
-The catalog must match Linear. If a label is missing in Linear, report it instead of creating it
-unasked.
+| Type | Use for |
+| --- | --- |
+| `type:task` | A collector change that fits one PR |
+| `type:bug` | A defect with a reproducible symptom |
+| `type:spike` | Time-boxed provider or data research |
+| `type:chore` | Repository maintenance, dependencies and tooling |
 
-## Type (exactly one)
+| Area | Use for |
+| --- | --- |
+| `area:data` | Providers, fixtures, odds, backfills and data quality |
+| `area:infra` | Jobs, deployment, observability and CI |
+| `area:docs` | Collector documentation, ADRs and repository instructions |
 
-| Label | Use for |
-|---|---|
-| `type:feature` | User-visible outcome; parent of tasks |
-| `type:task` | Atomic implementation slice |
-| `type:bug` | Defect against expected behavior |
-| `type:spike` | Time-boxed research ending in a decision |
-| `type:chore` | Tooling, dependencies, CI, repo hygiene |
-
-## Area (one or more)
-
-| Label | Scope |
-|---|---|
-| `area:web` | User-facing web app |
-| `area:api` | Backend API |
-| `area:data` | Sports data ingestion, odds history, data quality |
-| `area:analytics` | Strategy engine, filters, backtests, statistics |
-| `area:ai` | LLM features: hints, explanations, NL strategies |
-| `area:alerts` | Notifications (Telegram, push, email) |
-| `area:billing` | Subscriptions and payments |
-| `area:infra` | Hosting, CI/CD, observability |
-| `area:docs` | Product docs, ADRs, agent instructions |
-
-## Flags
-
-| Label | Meaning |
-|---|---|
-| `agent-ready` | Fully specified; an agent can start without questions |
-| `needs-decision` | Blocked on a product or architecture decision |
+| Flag | Use for |
+| --- | --- |
+| `agent-ready` | Criteria and verification are clear enough to start |
+| `needs-decision` | A data or architecture decision blocks the task |

@@ -4,7 +4,7 @@
 
 For any implementation request, including documentation and requests without an issue number,
 read the local [linear-dev-flow](.agents/skills/linear-dev-flow/SKILL.md) before creating a branch
-or editing files. With no issue number, search team `SMA` first and use
+or editing files. With no issue number, verify the workspace and search team `SMA`. Use
 [linear-issue-authoring](.agents/skills/linear-issue-authoring/SKILL.md) to prepare a task when needed.
 
 Use only the `linear-smartbet` MCP server and verify the `smart-bet` workspace before Linear

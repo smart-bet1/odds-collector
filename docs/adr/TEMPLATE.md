@@ -31,7 +31,7 @@ must be said.]
 ### When an ADR is required
 
 - Choosing or replacing a framework, datastore, queue or hosting platform
-- A new external data provider (sports data, odds feeds) or AI provider
+- A new provider for fixtures, results or odds
 - Changes to the meaning of captured prices, timestamps or results
 - Changes to the contract used by the Smart Bet importer
 - Architectural boundary changes between collection, storage and delivery
