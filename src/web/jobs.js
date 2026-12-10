@@ -1,10 +1,12 @@
 import { z } from 'zod';
-import { ingestDay } from './ingest-day.js';
+import { ingestUpcomingHandicap } from './asian-odds-portal.js';
+import { ingestDay, upcomingDates } from './ingest-day.js';
 import { ingestOddsHistoryHandicap } from './odds-history.js';
 import { archiveDates, day, dayOffset } from './observation.js';
 
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
 const refreshQueue = 'odds-refresh-calendar';
+const upcomingHandicapQueue = 'odds-upcoming-handicap';
 const handicapQueue = 'odds-history-ah-zero';
 const oddsHistoryStart = '2026-10-19';
 
@@ -12,7 +14,7 @@ export async function registerWebJobs(
   boss,
   provider,
   store,
-  { archiveDate, oddsHistory, now = () => new Date(), log = console.log } = {},
+  { archiveDate, oddsHistory, upcomingHandicap, now = () => new Date(), log = console.log } = {},
 ) {
   const ingestQueue = archiveDate
     ? `odds-ingest-pilot-${provider.name}-${archiveDate}`
@@ -36,12 +38,20 @@ export async function registerWebJobs(
   }
 
   async function refresh() {
-    const end = day(now());
-    const recent = dayJobs([dayOffset(end, -1), end, dayOffset(end, 1)], 'refresh');
+    const cycle = now();
+    const end = day(cycle);
+    const recent = dayJobs([dayOffset(end, -1), ...upcomingDates(end)], 'refresh');
     const dates = archiveDates(end);
     const completed = new Set(await store.completedArchiveDays(provider.name, dates[0], end));
     const remaining = dates.filter((date) => !completed.has(date)).reverse();
     await boss.insert(ingestQueue, [...recent, ...dayJobs(remaining, 'archive')]);
+    if (upcomingHandicap) {
+      await boss.insert(upcomingHandicapQueue, [{
+        singletonKey: cycle.toISOString().slice(0, 13),
+        // Give the primary calendar time to save its fixture IDs.
+        startAfter: new Date(cycle.getTime() + 5 * 60_000),
+      }]);
+    }
     log(
       JSON.stringify({
         event: 'web_calendar_queued',
@@ -71,7 +81,7 @@ export async function registerWebJobs(
       if (archiveDate && (kind !== 'archive' || date !== archiveDate)) {
         throw new Error('Unexpected date or job kind in the archive queue');
       }
-      const counts = await ingestDay(provider, store, date, kind, job.id, job.signal);
+      const counts = await ingestDay(provider, store, date, kind, job.id, job.signal, now);
       log(
         JSON.stringify({
           event: 'web_odds_saved',
@@ -128,6 +138,20 @@ export async function registerWebJobs(
       await boss.insert(ingestQueue, dayJobs([archiveDate], 'archive'));
     }
     return;
+  }
+
+  if (upcomingHandicap) {
+    await boss.createQueue(upcomingHandicapQueue, {
+      policy: 'exclusive',
+      retryLimit: 4,
+      retryDelay: 60,
+      retryBackoff: true,
+      expireInSeconds: 120,
+    });
+    await boss.work(upcomingHandicapQueue, async ([job]) => {
+      const counts = await ingestUpcomingHandicap(upcomingHandicap, store, job.id, job.signal, now);
+      log(JSON.stringify({ event: 'web_upcoming_handicap', jobId: job.id, ...counts }));
+    });
   }
 
   await boss.createQueue(refreshQueue, { policy: 'exclusive', retryLimit: 4 });
