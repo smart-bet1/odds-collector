@@ -1,4 +1,5 @@
 import pg from 'pg';
+import type { ClientBase } from 'pg';
 
 const contract = 'odds_read_v1';
 const sourcePriority = "CASE source WHEN 'primatips' THEN 0 WHEN 'odds_history' THEN 1 END AS source_priority";
@@ -13,13 +14,13 @@ const views = {
   collected_capture_import: 'capture_id, outcome, reason, retryable, issues, imported_at',
 };
 
-export async function publishReadContract(db, { owner, reader }) {
+export async function publishReadContract(db: ClientBase, { owner, reader }: { owner: string; reader: string }) {
   const ownerRole = pg.escapeIdentifier(owner);
   const readerRole = pg.escapeIdentifier(reader);
   await db.query('BEGIN');
   try {
     await db.query("SELECT pg_advisory_xact_lock(hashtext('odds_read_v1'))");
-    const { rows: [roles] } = await db.query(`
+    const { rows: [roles] } = await db.query<{ valid: boolean }>(`
       SELECT NOT writer.rolsuper AND NOT consumer.rolsuper
              AND writer.oid <> consumer.oid
              AND NOT pg_has_role(consumer.oid, writer.oid, 'MEMBER') AS valid
@@ -28,17 +29,18 @@ export async function publishReadContract(db, { owner, reader }) {
     `, [owner, reader]);
     if (!roles?.valid) throw new Error('Use distinct non-superuser owner and reader roles');
 
-    const { rows: [storage] } = await db.query(`
+    const { rows: [storage] } = await db.query<{ schema: 'odds_data' | 'public' }>(`
       SELECT CASE WHEN to_regclass('odds_data.fixture') IS NOT NULL
                   THEN 'odds_data' ELSE 'public' END AS schema
     `);
+    if (!storage) throw new Error('Could not locate canonical storage');
     const tables = Object.keys(views).map((table) => `${storage.schema}.${table}`).join(', ');
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${contract} AUTHORIZATION ${ownerRole}`);
-    const { rows: [schema] } = await db.query(`
+    const { rows: [schema] } = await db.query<{ owned: boolean }>(`
       SELECT nspowner = (SELECT oid FROM pg_roles WHERE rolname = $1) AS owned
       FROM pg_namespace WHERE nspname = $2
     `, [owner, contract]);
-    if (!schema.owned) throw new Error('The collector role must own odds_read_v1');
+    if (!schema?.owned) throw new Error('The collector role must own odds_read_v1');
 
     await db.query(`GRANT USAGE ON SCHEMA ${storage.schema} TO ${ownerRole}`);
     await db.query(`GRANT SELECT ON TABLE ${tables} TO ${ownerRole}`);
@@ -51,7 +53,7 @@ export async function publishReadContract(db, { owner, reader }) {
       await db.query(`REVOKE ALL ON TABLE ${view} FROM PUBLIC, ${readerRole}`);
       await db.query(`GRANT SELECT ON TABLE ${view} TO ${readerRole}`);
     }
-    const { rows: [permissions] } = await db.query(`
+    const { rows: [permissions] } = await db.query<{ can_write: boolean }>(`
       SELECT has_schema_privilege($1, $2, 'CREATE') OR EXISTS (
         SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $2 AND (
@@ -60,7 +62,7 @@ export async function publishReadContract(db, { owner, reader }) {
         )
       ) AS can_write
     `, [reader, contract]);
-    if (permissions.can_write) throw new Error('The reader role inherits write access to odds_read_v1');
+    if (!permissions || permissions.can_write) throw new Error('The reader role inherits write access to odds_read_v1');
     await db.query('COMMIT');
   } catch (error) {
     await db.query('ROLLBACK');

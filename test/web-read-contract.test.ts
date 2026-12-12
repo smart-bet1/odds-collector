@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import pg from 'pg';
-import { transferCanonicalStorage } from '../src/web/canonical-storage.js';
-import { writeCanonicalCaptures } from '../src/web/canonical-writer.js';
+import { transferCanonicalStorage } from '../src/web/canonical-storage.ts';
+import { writeCanonicalCaptures } from '../src/web/canonical-writer.ts';
 import { prepareWebSchema } from '../src/web/store.ts';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
@@ -20,7 +20,7 @@ const rawFixtureId = '07496fc4-677c-4066-b2f6-818f0300850b';
 test('publishes canonical data to a read-only role and keeps it visible after schema transfer', {
   skip: !connectionString,
 }, async () => {
-  const { publishReadContract } = await import('../src/web/read-contract.js');
+  const { publishReadContract } = await import('../src/web/read-contract.ts');
   const admin = new pg.Client({ connectionString });
   const database = pg.escapeIdentifier(`collector_contract_${run}`);
   const testUrl = new URL(connectionString);
@@ -194,7 +194,8 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
     const receipt = await db.query('SELECT outcome, retryable FROM odds_read_v1.collected_capture_import WHERE capture_id = 22');
     assert.deepEqual(receipt.rows, [{ outcome: 'rejected', retryable: true }]);
 
-    await saveCapture(20, 'https://oddshistory.io/game', 'closing', '2026-12-06T12:45Z');
+    const oddsSourceUrl = 'https://oddshistory.io/game  ';
+    await saveCapture(20, oddsSourceUrl, 'closing', '2026-12-06T12:45Z');
     await db.query(`
       UPDATE odds_collector.fixture_capture SET bookmaker = 'pinnacle' WHERE id = 20;
       INSERT INTO odds_collector.odds VALUES
@@ -211,7 +212,7 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
     const afterWrite = await published();
     assert.deepEqual(afterWrite, ['1.8000', '2.1000'].map((price) => ({
       fixture_id: fixtureId, line: '0', price, available_at: new Date('2026-12-06T12:45Z'),
-      source: 'odds_history', source_url: 'https://oddshistory.io/game', bookmaker: 'pinnacle',
+      source: 'odds_history', source_url: oddsSourceUrl, bookmaker: 'pinnacle',
       received_at: new Date('2026-12-09T00:00Z'),
     })));
     const results = async () => (await db.query(`
