@@ -32,6 +32,8 @@ Stop if the profile or repository is wrong.
 - The read-only [code-reviewer](.claude/agents/code-reviewer.md) covers collector data, code and
   docs. The Codex agent points to the same instructions.
 - Use [dependency-upgrade](.agents/skills/dependency-upgrade/SKILL.md) for package version changes.
+- Runtime modules and tests in `src/` and `test/` use TypeScript with explicit `.ts` imports.
+  Run them directly on Node from `.nvmrc`; run `npm run typecheck` for static checks.
 - Run `npm run check:agents` and `npm test` on Node from `.nvmrc`. For database changes run the
   suite with `ODDS_TEST_DATABASE_URL` set to a fresh disposable PostgreSQL database for each run,
   as in the Image workflow.

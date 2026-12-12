@@ -1,6 +1,6 @@
 # Сбор футбольных коэффициентов
 
-Сборщик запрашивает матчи, результаты и прематч-коэффициенты за выбранную дату UTC через [API-Football v3](https://www.api-football.com/documentation-v3). Данные сохраняются локально в SQLite. Нужен Node.js 24 и ключ API-Football.
+Сборщик запрашивает матчи, результаты и прематч-коэффициенты за выбранную дату UTC через [API-Football v3](https://www.api-football.com/documentation-v3). Данные сохраняются локально в SQLite. Модули и тесты TypeScript запускаются напрямую на Node.js 24. Для API-Football нужен ключ.
 
 Скопируйте `.env.example` в `.env` и заполните `API_FOOTBALL_KEY`. Укажите дату матчей при запуске.
 
@@ -120,7 +120,7 @@ node --env-file-if-exists=.env src/web/asian-handicap-cli.ts \
 подключение `ODDS_ADMIN_DATABASE_URL` и существующие роли коллектора и Smart Bet:
 
 ```sh
-node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app
+node src/web/read-contract-cli.ts --owner odds_web --reader smartbet_app
 ```
 
 Команда повторяема. На этапе перехода представления читают существующие
@@ -137,7 +137,7 @@ node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app
    `--legacy-owner` задаёт текущего владельца таблиц Smart Bet.
 
    ```sh
-   node src/web/canonical-storage-cli.js to-collector \
+   node src/web/canonical-storage-cli.ts to-collector \
      --owner odds_web --reader smartbet_app --legacy-owner smartbet
    ```
 
@@ -156,7 +156,7 @@ node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app
 ограничение на источники и приоритет в `odds_read_v1` административной командой:
 
 ```sh
-node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app --asian-handicap-zero
+node src/web/read-contract-cli.ts --owner odds_web --reader smartbet_app --asian-handicap-zero
 ```
 
 Для ближайших матчей включите сбор `ODDS_WEB_ASIAN_ODDS_PORTAL=true`. Для архива

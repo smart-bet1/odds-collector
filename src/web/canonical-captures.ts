@@ -1,10 +1,10 @@
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
 
-const sources = {
-  'primatips.com': { name: 'primatips', phase: null },
-  'oddshistory.io': { name: 'odds_history', phase: 'closing' },
-};
-const asianOddsPortal = 'asian_odds_portal';
+const sources = new Map([
+  ['primatips.com', { name: 'primatips', phase: null }],
+  ['oddshistory.io', { name: 'odds_history', phase: 'closing' }],
+]);
 const competitions = new Set(['premier-league-england', '2-bundesliga-germany']);
 
 const markets = new Map([
@@ -41,22 +41,44 @@ const identityFields = z.object({
   away_goals: z.number().int().nonnegative().nullable(),
 });
 
-function priceLine(line) {
+type CanonicalIdentity = z.infer<typeof identityFields>;
+type CaptureRow = Pick<z.infer<typeof captureFields>, 'fixture_id' | 'source_url'> & { id: string };
+type PriceRow = { capture_id: string; market: string; line: string; selection: string; price: string };
+type CanonicalOffer = { market: string; line: string; outcome: string };
+type CanonicalPrices = {
+  prices: (CanonicalOffer & { price: string })[];
+  dropped: CanonicalOffer[];
+};
+type FixtureRef = { source: string; external_id: string };
+export type CanonicalRejection = { reason: string; retryable: boolean; issues?: Record<string, unknown> };
+export type CanonicalCapture = CanonicalPrices & {
+  identity: CanonicalIdentity;
+  captureId: string;
+  source: string;
+  sourceUrl: string;
+  sourceRecord: string;
+  bookmaker: string | null;
+  receivedAt: Date;
+  result: { home: number; away: number } | null;
+  refs: [FixtureRef, FixtureRef];
+};
+
+function priceLine(line: string) {
   const raw = line.trim();
   if (!raw) return '';
   const parts = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(raw);
-  if (!parts) return null;
-  const [, sign, units, decimals = ''] = parts;
+  const [, sign, units, decimals = ''] = parts ?? [];
+  if (!units) return null;
   const whole = units.replace(/^0+(?=\d)/, '');
   const fraction = decimals.replace(/0+$/, '');
   if (whole === '0' && !fraction) return '0';
   return `${sign === '-' ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
-function capturePrices(entries) {
-  const prices = [];
-  const dropped = [];
-  const seen = new Set();
+function capturePrices(entries: PriceRow[]): CanonicalPrices | CanonicalRejection {
+  const prices: CanonicalPrices['prices'] = [];
+  const dropped: CanonicalOffer[] = [];
+  const seen = new Set<string>();
   for (const { market, line, selection, price } of entries) {
     if (!market || !selection) {
       return { reason: 'invalid price row', retryable: true, issues: { market, selection } };
@@ -82,20 +104,21 @@ function capturePrices(entries) {
   return { prices, dropped };
 }
 
-function rejectAsianHandicap(row, identity, odds) {
+function rejectAsianHandicap(row: z.infer<typeof captureFields>, identity: CanonicalIdentity,
+  odds: CanonicalPrices): CanonicalRejection | undefined {
   if (row.provider !== 'primatips' || row.competition !== identity.competition ||
       row.home_team !== identity.home_team || row.away_team !== identity.away_team ||
-      row.kickoff_at.getTime() !== identity.kickoff_at.getTime()) {
+      row.kickoff_at?.getTime() !== identity.kickoff_at.getTime()) {
     return { reason: 'handicap fixture differs from PrimaTips', retryable: true };
   }
   if (row.quote_phase === 'closing') {
-    if (row.capture_kind !== 'archive' || row.received_at < row.kickoff_at ||
+    if (row.capture_kind !== 'archive' || row.received_at < identity.kickoff_at ||
         row.home_goals === null || row.away_goals === null ||
         row.home_goals !== identity.home_goals || row.away_goals !== identity.away_goals) {
       return { reason: 'invalid closing handicap capture', retryable: true };
     }
   } else if (row.quote_phase !== null || row.capture_kind !== 'refresh' ||
-             row.received_at >= row.kickoff_at || row.home_goals !== null || row.away_goals !== null) {
+             row.received_at >= identity.kickoff_at || row.home_goals !== null || row.away_goals !== null) {
     return { reason: 'invalid upcoming handicap capture', retryable: false };
   }
   if (odds.prices.length !== 2 || odds.dropped.length ||
@@ -104,18 +127,20 @@ function rejectAsianHandicap(row, identity, odds) {
   }
 }
 
-function normalize(row, identity, entries, asianHandicapZero) {
-  const parsed = captureFields.safeParse(row);
+function normalize(capture: CaptureRow, identity: CanonicalIdentity | undefined, entries: PriceRow[],
+  asianHandicapZero: boolean):
+  CanonicalCapture | CanonicalRejection {
+  const parsed = captureFields.safeParse(capture);
   if (!parsed.success) {
     return { reason: 'invalid capture', retryable: true, issues: z.flattenError(parsed.error).fieldErrors };
   }
-  const hostname = new URL(row.source_url).hostname.replace(/^www\./, '');
+  const row = parsed.data;
+  const sourceUrl = capture.source_url;
+  const hostname = new URL(sourceUrl).hostname.replace(/^www\./, '');
   const isAsianOddsPortal = asianHandicapZero && hostname === 'asianoddsportal.com';
-  const source = Object.hasOwn(sources, hostname) ? sources[hostname] : undefined;
-  if (!source && !isAsianOddsPortal) {
-    return { reason: 'unknown source', retryable: true, issues: { sourceUrl: row.source_url } };
-  }
-  if (source && row.quote_phase !== source.phase) {
+  const source = isAsianOddsPortal ? { name: 'asian_odds_portal' } : sources.get(hostname);
+  if (!source) return { reason: 'unknown source', retryable: true, issues: { sourceUrl } };
+  if ('phase' in source && row.quote_phase !== source.phase) {
     return { reason: 'unsupported quote phase', retryable: true, issues: { quotePhase: row.quote_phase } };
   }
   if (!row.kickoff_at) return { reason: 'no kickoff', retryable: false };
@@ -125,13 +150,13 @@ function normalize(row, identity, entries, asianHandicapZero) {
   }
   // Odds History matches the primary archive by teams and date. A widely different time signals
   // the wrong fixture, rather than a correction to the primary provider's kickoff.
-  const sourceName = isAsianOddsPortal ? asianOddsPortal : source.name;
-  if (sourceName === 'odds_history' && Math.abs(row.kickoff_at - identity.kickoff_at) > 36 * 3600_000) {
+  if (source.name === 'odds_history' && Math.abs(row.kickoff_at.getTime() - identity.kickoff_at.getTime()) > 36 * 3600_000) {
     return { reason: "kickoff differs from the provider's", retryable: true };
   }
 
-  const hasScore = sourceName === row.provider && row.home_goals !== null && row.away_goals !== null;
-  if (hasScore && row.received_at <= identity.kickoff_at) {
+  const { home_goals: home, away_goals: away } = row;
+  const result = source.name === row.provider && home !== null && away !== null ? { home, away } : null;
+  if (result && row.received_at <= identity.kickoff_at) {
     return { reason: 'score received by kickoff', retryable: false };
   }
   const odds = capturePrices(entries);
@@ -144,13 +169,13 @@ function normalize(row, identity, entries, asianHandicapZero) {
   return {
     ...odds,
     identity,
-    captureId: row.id,
-    source: sourceName,
-    sourceUrl: row.source_url,
-    sourceRecord: `odds_collector:capture:${row.id}`,
+    captureId: capture.id,
+    source: source.name,
+    sourceUrl,
+    sourceRecord: `odds_collector:capture:${capture.id}`,
     bookmaker: row.bookmaker,
     receivedAt: row.received_at,
-    result: hasScore ? { home: row.home_goals, away: row.away_goals } : null,
+    result,
     refs: [
       { source: row.provider, external_id: row.external_id },
       { source: 'odds_collector', external_id: row.fixture_id },
@@ -158,9 +183,9 @@ function normalize(row, identity, entries, asianHandicapZero) {
   };
 }
 
-export async function readCanonicalBatch(db, after, limit, asianHandicapZero) {
+export async function readCanonicalBatch(db: PoolClient, after: string, limit: number, asianHandicapZero: boolean) {
   // An ID is only a cursor within this run. Later transactions can commit lower capture IDs.
-  const { rows: captures } = await db.query(`
+  const { rows: captures } = await db.query<CaptureRow>(`
     SELECT c.*, f.provider, f.external_id
     FROM odds_collector.fixture_capture c JOIN odds_collector.fixture f ON f.id = c.fixture_id
     WHERE c.id > $1 AND NOT EXISTS (
@@ -168,7 +193,8 @@ export async function readCanonicalBatch(db, after, limit, asianHandicapZero) {
     )
     ORDER BY c.id LIMIT $2
   `, [after, limit]);
-  if (!captures.length) return null;
+  const last = captures.at(-1);
+  if (!last) return null;
 
   const { rows: identities } = await db.query(`
     SELECT DISTINCT ON (c.fixture_id) c.fixture_id, c.competition, c.home_team, c.away_team,
@@ -180,25 +206,25 @@ export async function readCanonicalBatch(db, after, limit, asianHandicapZero) {
     ORDER BY c.fixture_id, c.received_at DESC, c.id DESC
   `, [
     [...new Set(captures.map(({ fixture_id }) => fixture_id))],
-    Object.keys(sources), Object.values(sources).map(({ name }) => name),
+    [...sources.keys()], [...sources.values()].map(({ name }) => name),
   ]);
-  const { rows: prices } = await db.query(`
+  const { rows: prices } = await db.query<PriceRow>(`
     SELECT capture_id, market, line, selection, price::text
     FROM odds_collector.odds WHERE capture_id = ANY($1::bigint[])
   `, [captures.map(({ id }) => id)]);
-  const identitiesByFixture = new Map();
+  const identitiesByFixture = new Map<string, CanonicalIdentity>();
   for (const candidate of identities) {
     const identity = identityFields.safeParse(candidate);
     if (identity.success) identitiesByFixture.set(identity.data.fixture_id, identity.data);
   }
   const pricesByCapture = Map.groupBy(prices, ({ capture_id }) => capture_id);
-  const accepted = [];
-  const rejected = [];
+  const accepted: CanonicalCapture[] = [];
+  const rejected: (CanonicalRejection & { captureId: string })[] = [];
   for (const row of captures) {
     const normalized = normalize(row, identitiesByFixture.get(row.fixture_id),
       pricesByCapture.get(row.id) ?? [], asianHandicapZero);
     if ('reason' in normalized) rejected.push({ ...normalized, captureId: row.id });
     else accepted.push(normalized);
   }
-  return { accepted, rejected, lastCaptureId: captures.at(-1).id };
+  return { accepted, rejected, lastCaptureId: last.id };
 }
