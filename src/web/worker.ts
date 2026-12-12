@@ -2,6 +2,7 @@ import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { z } from 'zod';
 import { createAsianOddsPortalProvider } from './asian-odds-portal.ts';
+import { registerCanonicalWriter } from './canonical-writer.js';
 import { registerWebJobs } from './jobs.ts';
 import { day } from './observation.ts';
 import { createOddsHistoryProvider } from './odds-history.ts';
@@ -15,6 +16,7 @@ const config = z.object({
   ODDS_WEB_ARCHIVE_DATE: z.iso.date().optional(),
   ODDS_WEB_ASIAN_ODDS_PORTAL: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_ODDS_HISTORY_AH_ZERO: z.enum(['true', 'false']).default('false'),
+  ODDS_WEB_CANONICAL_WRITER: z.enum(['true', 'false']).default('false'),
 });
 
 const providers = {
@@ -46,6 +48,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, now = new Date()) {
     ODDS_WEB_ARCHIVE_DATE: archiveDate,
     ODDS_WEB_ASIAN_ODDS_PORTAL: upcomingHandicap,
     ODDS_WEB_ODDS_HISTORY_AH_ZERO: handicapBackfill,
+    ODDS_WEB_CANONICAL_WRITER: canonicalWriter,
   } = parsed.data;
   if (source !== 'primatips' && !archiveDate) {
     throw new Error('Set ODDS_WEB_ARCHIVE_DATE for this provider');
@@ -59,15 +62,19 @@ export function readWebConfig(env: NodeJS.ProcessEnv, now = new Date()) {
   if (upcomingHandicap === 'true' && (source !== 'primatips' || archiveDate)) {
     throw new Error('ODDS_WEB_ASIAN_ODDS_PORTAL requires the continuous PrimaTips worker');
   }
+  if (canonicalWriter === 'true' && (source !== 'primatips' || archiveDate)) {
+    throw new Error('ODDS_WEB_CANONICAL_WRITER requires the continuous PrimaTips worker');
+  }
   return {
     connectionString, source, archiveDate,
     handicapBackfill: handicapBackfill === 'true',
     upcomingHandicap: upcomingHandicap === 'true',
+    canonicalWriter: canonicalWriter === 'true',
   };
 }
 
 export async function startWebWorker(env: NodeJS.ProcessEnv) {
-  const { connectionString, source, archiveDate, handicapBackfill, upcomingHandicap } = readWebConfig(env);
+  const { connectionString, source, archiveDate, handicapBackfill, upcomingHandicap, canonicalWriter } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
   const boss = new PgBoss({
@@ -83,6 +90,7 @@ export async function startWebWorker(env: NodeJS.ProcessEnv) {
   try {
     await prepareWebSchema(pool);
     await boss.start();
+    if (canonicalWriter) await registerCanonicalWriter(boss, pool);
     await registerWebJobs(boss, provider, createWebStore(pool), {
       archiveDate,
       upcomingHandicap: upcomingHandicap ? createAsianOddsPortalProvider() : undefined,
