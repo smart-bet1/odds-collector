@@ -8,7 +8,7 @@
   "scripts": {
     "collect": "node --env-file-if-exists=.env src/cli.js collect",
     "web": "node --env-file-if-exists=.env src/job-cli.js web",
-    "web:backfill": "node --env-file-if-exists=.env src/job-cli.js web-backfill",
+    "web:backfill": "node --env-file-if-exists=.env src/web/football-charts-cli.js",
     "export": "node src/cli.js export",
     "import:history": "node src/import-history.js",
     "check:agents": "node scripts/check-agents.mjs",

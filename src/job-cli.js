@@ -10,13 +10,8 @@ async function main() {
     await startWebWorker(process.env);
     return;
   }
-  if (name === 'web-backfill') {
-    const { runFootballChartsBackfill } = await import('./web/football-charts-cli.js');
-    await runFootballChartsBackfill(extra, process.env);
-    return;
-  }
   if (!['line', 'results', 'health'].includes(name) || extra.length) {
-    throw new Error('Usage: job-cli.js line|results|health|web|web-backfill');
+    throw new Error('Usage: job-cli.js line|results|health|web');
   }
 
   const key = process.env.API_FOOTBALL_KEY?.trim();

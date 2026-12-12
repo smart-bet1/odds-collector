@@ -94,80 +94,6 @@ export function createWebStore(pool) {
       return rows.map(({ date }) => date);
     },
 
-    async completedPrimaTipsFixtures(date) {
-      const { rows } = await pool.query(`
-        SELECT f.id AS "fixtureId", latest.competition,
-               to_char(latest.fixture_date, 'YYYY-MM-DD') AS "fixtureDate",
-               latest.kickoff_at AS "kickoffAt", latest.home_team AS "homeTeam", latest.away_team AS "awayTeam",
-               latest.home_goals AS "homeGoals", latest.away_goals AS "awayGoals"
-        FROM odds_collector.fixture f
-        ${latestPrimaTipsCapture}
-        WHERE f.provider = 'primatips'
-          AND latest.kickoff_at < CURRENT_TIMESTAMP
-          AND (latest.kickoff_at AT TIME ZONE 'UTC')::date = $1
-          AND latest.home_goals IS NOT NULL AND latest.away_goals IS NOT NULL
-      `, [date]);
-      return rows;
-    },
-
-    async saveFootballCharts(candidate, fixture, { key, bookmaker, providerObservedAt, quotes }) {
-      const { prices } = await saveCapture(
-        { ...candidate, sourceUrl: fixture.sourceUrl, score: fixture.score,
-          bookmaker, quotePhase: 'closing', providerObservedAt, quotes },
-        { kind: 'archive', key },
-        `
-          SELECT f.id
-          FROM odds_collector.fixture f
-          ${latestPrimaTipsCapture}
-          WHERE f.id = $14 AND f.provider = 'primatips'
-            AND ROW(latest.competition, latest.fixture_date, latest.kickoff_at,
-                    latest.home_team, latest.away_team, latest.home_goals, latest.away_goals)
-              = ROW($2, $3, $4, $5, $6, $7, $8)
-        `,
-        [candidate.fixtureId],
-      );
-      return prices;
-    },
-
-    async requiredMarketCoverage(fixtureIds, markets) {
-      const { rows } = await pool.query(`
-        WITH definitions AS (
-          SELECT market, line, outcomes
-          FROM jsonb_to_recordset($2::jsonb) AS definition(market text, line text, outcomes text[])
-        ), eligible AS (
-          SELECT f.id AS fixture_id, latest.competition, latest.kickoff_at, latest.home_goals, latest.away_goals
-          FROM odds_collector.fixture f
-          ${latestPrimaTipsCapture}
-          WHERE f.id = ANY($1::uuid[]) AND f.provider = 'primatips'
-        ), complete AS (
-          SELECT c.fixture_id, d.market
-          FROM eligible f
-          JOIN odds_collector.fixture_capture c ON c.fixture_id = f.fixture_id
-            AND c.competition = f.competition AND c.kickoff_at = f.kickoff_at
-          JOIN odds_collector.odds o ON o.capture_id = c.id
-          JOIN definitions d ON d.market = o.market AND d.line = o.line
-            AND o.selection = ANY(d.outcomes)
-          WHERE o.price >= 1.01 AND (
-            (c.capture_kind = 'archive' AND c.home_goals = f.home_goals AND c.away_goals = f.away_goals)
-            OR (c.capture_kind = 'refresh' AND c.received_at < c.kickoff_at)
-          )
-          GROUP BY c.fixture_id, c.id, d.market, d.outcomes
-          HAVING count(*) = cardinality(d.outcomes)
-        )
-        SELECT f.id AS "fixtureId", f.external_id AS "primaTipsId",
-          ARRAY(
-            SELECT d.market FROM definitions d
-            WHERE NOT EXISTS (SELECT 1 FROM complete c WHERE c.fixture_id = f.id AND c.market = d.market)
-            ORDER BY d.market
-          ) AS "missingMarkets"
-        FROM odds_collector.fixture f
-        WHERE f.id = ANY($1::uuid[])
-        ORDER BY f.external_id
-      `, [fixtureIds, JSON.stringify(markets)]);
-      const incomplete = rows.filter(({ missingMarkets }) => missingMarkets.length);
-      return { complete: rows.length - incomplete.length, incomplete };
-    },
-
     async save(provider, fixture, capture) {
       // The row lock from the upsert lets concurrent captures resolve the same fixture ID.
       const { prices } = await saveCapture(fixture, capture, `
@@ -327,6 +253,80 @@ export function createWebStore(pool) {
                   latest.away_team, latest.home_goals, latest.away_goals)
             = ROW($2, $3, $4, $5, $6, $7, $8)
       `, [primary.fixtureId]);
+    },
+
+    async completedPrimaTipsFixtures(date) {
+      const { rows } = await pool.query(`
+        SELECT f.id AS "fixtureId", latest.competition,
+               to_char(latest.fixture_date, 'YYYY-MM-DD') AS "fixtureDate",
+               latest.kickoff_at AS "kickoffAt", latest.home_team AS "homeTeam", latest.away_team AS "awayTeam",
+               latest.home_goals AS "homeGoals", latest.away_goals AS "awayGoals"
+        FROM odds_collector.fixture f
+        ${latestPrimaTipsCapture}
+        WHERE f.provider = 'primatips'
+          AND latest.kickoff_at < CURRENT_TIMESTAMP
+          AND (latest.kickoff_at AT TIME ZONE 'UTC')::date = $1
+          AND latest.home_goals IS NOT NULL AND latest.away_goals IS NOT NULL
+      `, [date]);
+      return rows;
+    },
+
+    async saveFootballCharts(candidate, fixture, { key, bookmaker, providerObservedAt, quotes }) {
+      const { prices } = await saveCapture(
+        { ...candidate, sourceUrl: fixture.sourceUrl, score: fixture.score,
+          bookmaker, quotePhase: 'closing', providerObservedAt, quotes },
+        { kind: 'archive', key },
+        `
+          SELECT f.id
+          FROM odds_collector.fixture f
+          ${latestPrimaTipsCapture}
+          WHERE f.id = $14 AND f.provider = 'primatips'
+            AND ROW(latest.competition, latest.fixture_date, latest.kickoff_at,
+                    latest.home_team, latest.away_team, latest.home_goals, latest.away_goals)
+              = ROW($2, $3, $4, $5, $6, $7, $8)
+        `,
+        [candidate.fixtureId],
+      );
+      return prices;
+    },
+
+    async requiredMarketCoverage(fixtureIds, markets) {
+      const { rows } = await pool.query(`
+        WITH definitions AS (
+          SELECT market, line, outcomes
+          FROM jsonb_to_recordset($2::jsonb) AS definition(market text, line text, outcomes text[])
+        ), eligible AS (
+          SELECT f.id AS fixture_id, latest.competition, latest.kickoff_at, latest.home_goals, latest.away_goals
+          FROM odds_collector.fixture f
+          ${latestPrimaTipsCapture}
+          WHERE f.id = ANY($1::uuid[]) AND f.provider = 'primatips'
+        ), complete AS (
+          SELECT c.fixture_id, d.market
+          FROM eligible f
+          JOIN odds_collector.fixture_capture c ON c.fixture_id = f.fixture_id
+            AND c.competition = f.competition AND c.kickoff_at = f.kickoff_at
+          JOIN odds_collector.odds o ON o.capture_id = c.id
+          JOIN definitions d ON d.market = o.market AND d.line = o.line
+            AND o.selection = ANY(d.outcomes)
+          WHERE o.price >= 1.01 AND (
+            (c.capture_kind = 'archive' AND c.home_goals = f.home_goals AND c.away_goals = f.away_goals)
+            OR (c.capture_kind = 'refresh' AND c.received_at < c.kickoff_at)
+          )
+          GROUP BY c.fixture_id, c.id, d.market, d.outcomes
+          HAVING count(*) = cardinality(d.outcomes)
+        )
+        SELECT f.id AS "fixtureId", f.external_id AS "primaTipsId",
+          ARRAY(
+            SELECT d.market FROM definitions d
+            WHERE NOT EXISTS (SELECT 1 FROM complete c WHERE c.fixture_id = f.id AND c.market = d.market)
+            ORDER BY d.market
+          ) AS "missingMarkets"
+        FROM odds_collector.fixture f
+        WHERE f.id = ANY($1::uuid[])
+        ORDER BY f.external_id
+      `, [fixtureIds, JSON.stringify(markets)]);
+      const incomplete = rows.filter(({ missingMarkets }) => missingMarkets.length);
+      return { complete: rows.length - incomplete.length, incomplete };
     },
   };
 
