@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { parseFixture, parseOdds } from './parse.js';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { Endpoint, ProviderPage } from './api.ts';
+import { parseFixture, parseOdds, type StoredFixture } from './parse.ts';
 
 const source = 'api-football';
 
-export function openStore(path, readOnly = false) {
+export function openStore(path: string, readOnly = false) {
   const db = new DatabaseSync(path, { readOnly });
   if (readOnly) return db;
   try {
@@ -56,7 +57,7 @@ export function openStore(path, readOnly = false) {
   }
 }
 
-export function savePage(db, endpoint, date, page) {
+export function savePage(db: DatabaseSync, endpoint: Endpoint, date: string, page: ProviderPage) {
   const { observedAt, body, rows } = page;
   const digest = createHash('sha256').update(body).digest('hex');
   db.exec('BEGIN IMMEDIATE');
@@ -99,14 +100,16 @@ export function savePage(db, endpoint, date, page) {
         `);
         const addSnapshot = db.prepare('INSERT INTO odds(fixture_id, bookmaker_id, market, capture_id, data) VALUES (?, ?, ?, ?, ?)');
         for (const row of rows) {
-          const fixture = findFixture.get(row?.fixture?.id ?? null);
+          const fixtureId = (row as { fixture?: { id?: SQLInputValue } | null } | null)?.fixture?.id;
+          const fixture = findFixture.get(fixtureId ?? null);
+          const storedFixture: StoredFixture | undefined = fixture && JSON.parse(fixture.data as string);
           let found = false;
-          for (const snapshot of parseOdds(row, observedAt, fixture && JSON.parse(fixture.data))) {
+          for (const snapshot of parseOdds(row, observedAt, storedFixture)) {
             found = true;
-            const key = [snapshot.fixtureId, snapshot.bookmakerId, snapshot.market];
+            const key = [snapshot.fixtureId, snapshot.bookmakerId, snapshot.market] as const;
             const data = JSON.stringify(snapshot);
             const previous = lastSnapshot.get(...key);
-            if (previous?.observed_at > observedAt || previous?.data === data) continue;
+            if ((typeof previous?.observed_at === 'string' && previous.observed_at > observedAt) || previous?.data === data) continue;
             count += Number(addSnapshot.run(...key, captureId, data).changes);
           }
           if (!found) skipped += 1;
@@ -121,12 +124,12 @@ export function savePage(db, endpoint, date, page) {
   }
 }
 
-export function* exportRecords(db, kind) {
+export function* exportRecords(db: DatabaseSync, kind: 'raw' | 'odds' | 'fixtures') {
   if (kind === 'raw') {
     for (const row of db.prepare('SELECT * FROM captures ORDER BY id').iterate()) {
       yield {
         source, endpoint: row.endpoint, date: row.date, page: row.page,
-        observedAt: row.observed_at, receivedAt: row.received_at, payload: JSON.parse(row.body),
+        observedAt: row.observed_at, receivedAt: row.received_at, payload: JSON.parse(row.body as string) as unknown,
       };
     }
     return;
@@ -139,7 +142,7 @@ export function* exportRecords(db, kind) {
     ORDER BY ${order}
   `).iterate()) {
     yield {
-      version: 1, source, observedAt: row.observed_at, receivedAt: row.received_at, ...JSON.parse(row.data),
+      version: 1, source, observedAt: row.observed_at, receivedAt: row.received_at, ...JSON.parse(row.data as string) as Record<string, unknown>,
     };
   }
 }

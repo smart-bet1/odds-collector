@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readPages } from '../src/api.js';
-import { exportRecords, openStore, savePage } from '../src/store.js';
+import { readPages } from '../src/api.ts';
+import { exportRecords, openStore, savePage } from '../src/store.ts';
 
 const date = '2026-12-08';
 const kickoff = `${date}T20:00:00.000Z`;

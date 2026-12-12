@@ -5,5 +5,5 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY src/ ./src/
 USER node
-ENTRYPOINT ["node", "src/job-cli.js"]
+ENTRYPOINT ["node", "src/job-cli.ts"]
 CMD ["health"]

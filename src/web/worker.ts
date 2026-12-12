@@ -1,14 +1,14 @@
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { z } from 'zod';
-import { createAsianOddsPortalProvider } from './asian-odds-portal.js';
+import { createAsianOddsPortalProvider } from './asian-odds-portal.ts';
 import { registerCanonicalWriter } from './canonical-writer.js';
-import { registerWebJobs } from './jobs.js';
-import { day } from './observation.js';
-import { createOddsHistoryProvider } from './odds-history.js';
-import { createPrimaTipsProvider } from './primatips.js';
-import { createSgoddsProvider } from './sgodds.js';
-import { createWebStore, prepareWebSchema } from './store.js';
+import { registerWebJobs } from './jobs.ts';
+import { day } from './observation.ts';
+import { createOddsHistoryProvider } from './odds-history.ts';
+import { createPrimaTipsProvider } from './primatips.ts';
+import { createSgoddsProvider } from './sgodds.ts';
+import { createWebStore, prepareWebSchema } from './store.ts';
 
 const config = z.object({
   ODDS_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -32,7 +32,7 @@ const singaporeCalendar = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
-export function readWebConfig(env, now = new Date()) {
+export function readWebConfig(env: NodeJS.ProcessEnv, now = new Date()) {
   const parsed = config.safeParse({
     ...env,
     ODDS_WEB_ARCHIVE_DATE: env.ODDS_WEB_ARCHIVE_DATE || undefined,
@@ -73,7 +73,7 @@ export function readWebConfig(env, now = new Date()) {
   };
 }
 
-export async function startWebWorker(env) {
+export async function startWebWorker(env: NodeJS.ProcessEnv) {
   const { connectionString, source, archiveDate, handicapBackfill, upcomingHandicap, canonicalWriter } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
@@ -83,8 +83,8 @@ export async function startWebWorker(env) {
     createSchema: false,
     max: 4,
   });
-  const logError = (error) =>
-    console.error(JSON.stringify({ event: 'web_worker_error', error: error.message }));
+  const logError = (error: unknown) =>
+    console.error(JSON.stringify({ event: 'web_worker_error', error: error instanceof Error ? error.message : String(error) }));
   pool.on('error', logError);
   boss.on('error', logError);
   try {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { transferCanonicalStorage } from '../src/web/canonical-storage.js';
 import { writeCanonicalCaptures } from '../src/web/canonical-writer.js';
-import { prepareWebSchema } from '../src/web/store.js';
+import { prepareWebSchema } from '../src/web/store.ts';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
 const run = randomUUID().replaceAll('-', '');

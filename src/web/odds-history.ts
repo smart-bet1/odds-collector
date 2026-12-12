@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
-import { cellText, closingQuote, createHtmlReader } from './html.js';
+import { cellText, closingQuote, createHtmlReader } from './html.ts';
+import type { createWebStore } from './store.ts';
+import type { Quote, WebFixture, WebProvider } from './types.ts';
 
 const origin = 'https://oddshistory.io';
 const competition = 'premier-league-england';
@@ -36,7 +38,7 @@ const markets = [
   },
 ];
 
-export function readOddsHistoryCalendar(html, date) {
+export function readOddsHistoryCalendar(html: string, date: string) {
   const month = monthFormat.format(new Date(date));
   if (
     !html.includes(
@@ -45,7 +47,7 @@ export function readOddsHistoryCalendar(html, date) {
   )
     throw new Error(`Odds History archive month mismatch for ${date}`);
 
-  const rows = new Map();
+  const rows = new Map<string, WebFixture>();
   for (const [, home, away, time, path, score] of html.matchAll(
     /<tr class="m" data-h="([^"]*)" data-a="([^"]*)"><td[^>]*><time datetime="([^"]+)"[^>]*>[^<]*<\/time><\/td><td class="teams"><a href="\.\.\/(match\/[a-z0-9-]+)"[^>]*>.*?<\/a>\s*<span class="score">(\d+-\d+)<\/span>/gs,
   )) {
@@ -77,7 +79,7 @@ export function readOddsHistoryCalendar(html, date) {
   return [...rows.values()];
 }
 
-function readClosingRow(row, market) {
+function readClosingRow(row: string, market: (typeof markets)[number]): Quote[] {
   const heading = /<th[^>]*>([^<]+)<\/th>/.exec(row)?.[1] ?? '';
   const rawLine = cellText(heading).replace('−', '-');
   if (market.market !== '1x2' && !/^[+-]?\d+(?:\.\d+)?$/.test(rawLine))
@@ -93,7 +95,7 @@ function readClosingRow(row, market) {
   });
 }
 
-export function readOddsHistoryQuotes(html, fixture) {
+export function readOddsHistoryQuotes(html: string, fixture: WebFixture) {
   if (!html.includes(`rel="canonical" href="${fixture.sourceUrl}"`))
     throw new Error(`Odds History fixture mismatch: ${fixture.externalId}`);
   const tables = html.split('<h2>Closing odds</h2>')[1] ?? '';
@@ -111,7 +113,7 @@ export function readOddsHistoryQuotes(html, fixture) {
   return quotes;
 }
 
-export function createOddsHistoryProvider(fetchPage = fetch) {
+export function createOddsHistoryProvider(fetchPage = fetch): WebProvider {
   const get = createHtmlReader('Odds History', fetchPage);
   return {
     name: 'odds-history',
@@ -126,7 +128,12 @@ export function createOddsHistoryProvider(fetchPage = fetch) {
   };
 }
 
-export async function ingestOddsHistoryHandicap(provider, store, date, signal) {
+export async function ingestOddsHistoryHandicap(
+  provider: WebProvider,
+  store: Pick<ReturnType<typeof createWebStore>, 'saveOddsHistoryHandicap'>,
+  date: string,
+  signal: AbortSignal,
+) {
   const counts = { completePairs: 0, unmatched: 0, fixtures: 0, prices: 0 };
   for await (const fixture of provider.fixtures(date, signal)) {
     signal.throwIfAborted();
@@ -136,9 +143,10 @@ export async function ingestOddsHistoryHandicap(provider, store, date, signal) {
     if (quotes.length !== 2 || !quotes.some(({ selection }) => selection === 'home')
       || !quotes.some(({ selection }) => selection === 'away')) continue;
 
-    const teams = [fixture.homeTeam, fixture.awayTeam].map((team) => primaTipsNames.get(team) ?? team);
+    const homeTeam = primaTipsNames.get(fixture.homeTeam) ?? fixture.homeTeam;
+    const awayTeam = primaTipsNames.get(fixture.awayTeam) ?? fixture.awayTeam;
     counts.completePairs += 1;
-    const { matched, prices } = await store.saveOddsHistoryHandicap({ ...fixture, quotes }, teams);
+    const { matched, prices } = await store.saveOddsHistoryHandicap({ ...fixture, quotes }, [homeTeam, awayTeam]);
     if (!matched) counts.unmatched += 1;
     counts.prices += prices;
     if (prices) counts.fixtures += 1;

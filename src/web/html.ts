@@ -14,7 +14,7 @@ const entities = new Map([
   ['&minus;', '−'],
 ]);
 
-export const cellText = (html) =>
+export const cellText = (html: string) =>
   html
     .replace(/<[^>]*>/g, '')
     .replace(/&(?:[a-z]+|#\d+);/gi, (entity) => {
@@ -24,15 +24,15 @@ export const cellText = (html) =>
     })
     .trim();
 
-export const closingQuote = (raw) => {
+export const closingQuote = (raw: string) => {
   const value = cellText(raw);
   if (!value || /^[-–—]$/.test(value)) return;
   return priceSchema.parse(value);
 };
 
-export function createHtmlReader(source, fetchPage) {
+export function createHtmlReader(source: string, fetchPage: typeof fetch) {
   let nextRequestAt = 0;
-  return async (url, signal) => {
+  return async (url: string, signal: AbortSignal) => {
     signal.throwIfAborted();
     while (nextRequestAt > Date.now()) {
       await delay(Math.min(60_000, nextRequestAt - Date.now()), undefined, {

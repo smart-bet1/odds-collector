@@ -1,7 +1,8 @@
-import { readPages } from './api.js';
-import { savePage } from './store.js';
+import type { DatabaseSync } from 'node:sqlite';
+import { type Endpoint, readPages } from './api.ts';
+import { savePage } from './store.ts';
 
-export async function collectDate(db, date, endpoints, key, fetchPages = readPages) {
+export async function collectDate(db: DatabaseSync, date: string, endpoints: readonly Endpoint[], key: string, fetchPages: typeof readPages = readPages) {
   const summaries = [];
   for (const endpoint of endpoints) {
     const summary = { date, endpoint, pages: 0, saved: 0, skipped: 0 };

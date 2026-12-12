@@ -1,8 +1,12 @@
+import type { PgBoss, WorkHandler } from 'pg-boss';
 import { z } from 'zod';
-import { ingestUpcomingHandicap } from './asian-odds-portal.js';
-import { ingestDay, upcomingDates } from './ingest-day.js';
-import { ingestOddsHistoryHandicap } from './odds-history.js';
-import { archiveDates, day, dayOffset } from './observation.js';
+import { ingestUpcomingHandicap } from './asian-odds-portal.ts';
+import { ingestDay, upcomingDates } from './ingest-day.ts';
+import { ingestOddsHistoryHandicap } from './odds-history.ts';
+import { archiveDates, day, dayOffset } from './observation.ts';
+import type { createAsianOddsPortalProvider } from './asian-odds-portal.ts';
+import type { createWebStore } from './store.ts';
+import type { Capture, WebProvider } from './types.ts';
 
 const dayPayload = z.object({ date: z.iso.date(), kind: z.enum(['archive', 'refresh']) });
 const refreshQueue = 'odds-refresh-calendar';
@@ -10,11 +14,19 @@ const upcomingHandicapQueue = 'odds-upcoming-handicap';
 const handicapQueue = 'odds-history-ah-zero';
 const oddsHistoryStart = '2026-10-19';
 
+type WebJobOptions = {
+  archiveDate?: string | undefined;
+  oddsHistory?: WebProvider | undefined;
+  upcomingHandicap?: ReturnType<typeof createAsianOddsPortalProvider> | undefined;
+  now?: () => Date;
+  log?: (message: string) => void;
+};
+
 export async function registerWebJobs(
-  boss,
-  provider,
-  store,
-  { archiveDate, oddsHistory, upcomingHandicap, now = () => new Date(), log = console.log } = {},
+  boss: Pick<PgBoss, 'createQueue' | 'insert' | 'work' | 'schedule'>,
+  provider: WebProvider,
+  store: ReturnType<typeof createWebStore>,
+  { archiveDate, oddsHistory, upcomingHandicap, now = () => new Date(), log = console.log }: WebJobOptions = {},
 ) {
   const ingestQueue = archiveDate
     ? `odds-ingest-pilot-${provider.name}-${archiveDate}`
@@ -28,7 +40,7 @@ export async function registerWebJobs(
     expireInSeconds: 900,
   });
 
-  function dayJobs(dates, kind) {
+  function dayJobs(dates: string[], kind: Capture['kind']) {
     return dates.map((date) => ({
       singletonKey: `${provider.name}:${kind}:${date}`,
       group: { id: provider.name },
@@ -42,7 +54,7 @@ export async function registerWebJobs(
     const end = day(cycle);
     const recent = dayJobs([dayOffset(end, -1), ...upcomingDates(end)], 'refresh');
     const dates = archiveDates(end);
-    const completed = new Set(await store.completedArchiveDays(provider.name, dates[0], end));
+    const completed = new Set(await store.completedArchiveDays(provider.name, dates[0] ?? end, end));
     const remaining = dates.filter((date) => !completed.has(date)).reverse();
     await boss.insert(ingestQueue, [...recent, ...dayJobs(remaining, 'archive')]);
     if (upcomingHandicap) {
@@ -61,7 +73,8 @@ export async function registerWebJobs(
     );
   }
 
-  async function queueHandicapDates(date) {
+  async function queueHandicapDates(date?: string) {
+    if (!oddsHistory) return;
     const today = day(now());
     const start = date ?? oddsHistoryStart;
     if (start < oddsHistoryStart || start >= today) return;
@@ -75,7 +88,8 @@ export async function registerWebJobs(
     })));
   }
 
-  async function ingest([job]) {
+  const ingest: WorkHandler<unknown, void> = async ([job]) => {
+    if (!job) return;
     try {
       const { date, kind } = dayPayload.parse(job.data);
       if (archiveDate && (kind !== 'archive' || date !== archiveDate)) {
@@ -99,12 +113,12 @@ export async function registerWebJobs(
           event: 'web_job_failed',
           jobId: job.id,
           provider: provider.name,
-          error: error.message,
+          error: error instanceof Error ? error.message : String(error),
         }),
       );
       throw error;
     }
-  }
+  };
 
   if (oddsHistory && !archiveDate) {
     const calendarQueue = 'odds-history-ah-zero-calendar';
@@ -116,7 +130,8 @@ export async function registerWebJobs(
       expireInSeconds: 900,
     });
     await boss.work(handicapQueue, { groupConcurrency: 1 }, async ([job]) => {
-      const date = z.iso.date().parse(job.data.date);
+      if (!job) return;
+      const { date } = z.object({ date: z.iso.date() }).parse(job.data);
       const settled = date < dayOffset(day(now()), -7);
       if (settled && (await store.archiveDayComplete(handicapQueue, date))) return;
       const counts = await ingestOddsHistoryHandicap(oddsHistory, store, date, job.signal);
@@ -149,6 +164,7 @@ export async function registerWebJobs(
       expireInSeconds: 120,
     });
     await boss.work(upcomingHandicapQueue, async ([job]) => {
+      if (!job) return;
       const counts = await ingestUpcomingHandicap(upcomingHandicap, store, job.id, job.signal, now);
       log(JSON.stringify({ event: 'web_upcoming_handicap', jobId: job.id, ...counts }));
     });
