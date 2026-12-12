@@ -154,7 +154,9 @@ export function createAsianOddsArchive(fetchPage = fetch) {
 export async function backfillAsianHandicap(
   provider: ReturnType<typeof createAsianOddsArchive>,
   store: Pick<ReturnType<typeof createWebStore>, 'primaryArchive' | 'saveAsianHandicapArchive'>,
-  { start, end, apply = false, signal }: { start: string; end: string; apply?: boolean; signal: AbortSignal },
+  { start, end, apply = false, zeroOnly = false, signal }: {
+    start: string; end: string; apply?: boolean; zeroOnly?: boolean; signal: AbortSignal;
+  },
 ) {
   const sourceFixtures = await provider.fixtures(signal);
   const offers = uniqueFixtures(sourceFixtures);
@@ -166,8 +168,9 @@ export async function backfillAsianHandicap(
     signal.throwIfAborted();
     const offer = offers.get(key);
     if (!fixture || offer?.quotes.length !== 2
+        || (zeroOnly && offer.quotes.some(({ line }) => line !== '0'))
         || fixture.homeGoals !== offer.homeGoals || fixture.awayGoals !== offer.awayGoals
-        || !coreMarkets.every((market) => fixture.coreMarkets.includes(market))) continue;
+        || (!zeroOnly && !coreMarkets.every((market) => fixture.coreMarkets.includes(market)))) continue;
 
     if (apply) {
       const outcome = await store.saveAsianHandicapArchive(offer, fixture);

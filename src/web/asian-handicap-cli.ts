@@ -7,7 +7,12 @@ import { createWebStore } from './store.ts';
 
 async function main() {
   const { values } = parseArgs({
-    options: { from: { type: 'string' }, to: { type: 'string' }, apply: { type: 'boolean' } },
+    options: {
+      from: { type: 'string' },
+      to: { type: 'string' },
+      apply: { type: 'boolean' },
+      'zero-only': { type: 'boolean', default: false },
+    },
   });
   const dates = z.object({ from: z.iso.date(), to: z.iso.date() }).safeParse(values);
   if (!dates.success || dates.data.from > dates.data.to || dates.data.to >= day(new Date())) {
@@ -28,7 +33,8 @@ async function main() {
   });
   try {
     const report = await backfillAsianHandicap(createAsianOddsArchive(), createWebStore(pool), {
-      start: dates.data.from, end: dates.data.to, apply, signal: AbortSignal.timeout(240000),
+      start: dates.data.from, end: dates.data.to, apply, zeroOnly: values['zero-only'],
+      signal: AbortSignal.timeout(240000),
     });
     console.log(JSON.stringify(report));
   } finally {

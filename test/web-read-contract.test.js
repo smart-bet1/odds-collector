@@ -68,7 +68,8 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
         market text, line text, outcome text, price numeric(9,4),
         source text, bookmaker text, source_record text, source_url text, received_at timestamptz,
         available_at timestamptz, imported_at timestamptz DEFAULT now(),
-        UNIQUE (source_record, market, line, outcome)
+        UNIQUE (source_record, market, line, outcome),
+        CONSTRAINT odds_price_source_check CHECK (source IN ('primatips', 'odds_history'))
       );
       CREATE TABLE public.collected_capture_import (
         capture_id bigint PRIMARY KEY, outcome text, reason text, retryable boolean, issues jsonb,
@@ -252,11 +253,67 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
     });
     assert.notEqual(upcomingAfterWrite[0].id, fixtureId);
 
+    await saveCapture(24, 'https://asianoddsportal.com/history/premier-league', 'closing', '2026-12-06T12:45Z');
+    await saveCapture(30, 'https://asianoddsportal.com/history/premier-league', 'closing', '2026-12-06T12:45Z');
+    await db.query(`
+      UPDATE odds_collector.fixture_capture
+      SET home_goals = CASE WHEN id = 24 THEN 3 ELSE 0 END, away_goals = 2,
+          received_at = '2026-12-10T00:00Z' WHERE id IN (24,30);
+      INSERT INTO odds_collector.fixture_capture (
+        id, fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
+        bookmaker, capture_kind, capture_key, received_at
+      )
+      SELECT offer.id, fixture_id, 'https://asianoddsportal.com/?day=week', competition, fixture_date,
+             kickoff_at + offer.kickoff_offset, home_team, away_team, 'bet365', 'refresh',
+             offer.id::text, received_at + offer.receipt_offset
+      FROM odds_collector.fixture_capture
+      CROSS JOIN (VALUES
+        (25, interval '0', interval '0'), (26, interval '0', interval '0'),
+        (27, interval '0', interval '0'), (28, interval '30 minutes', interval '0'),
+        (29, interval '0', interval '2 hours')
+      ) AS offer(id, kickoff_offset, receipt_offset)
+      WHERE fixture_capture.id = 23;
+      INSERT INTO odds_collector.odds VALUES
+        (24, 'asian_handicap', '0', 'home', 2.1500), (24, 'asian_handicap', '0', 'away', 1.8000),
+        (25, 'asian_handicap', '0', 'home', 2.2000), (25, 'asian_handicap', '0', 'away', 1.7500),
+        (26, 'asian_handicap', '0', 'home', 2.2000),
+        (27, 'asian_handicap', '-0.5', 'home', 2.2000), (27, 'asian_handicap', '-0.5', 'away', 1.7500),
+        (28, 'asian_handicap', '0', 'home', 2.2000), (28, 'asian_handicap', '0', 'away', 1.7500),
+        (29, 'asian_handicap', '0', 'home', 2.2000), (29, 'asian_handicap', '0', 'away', 1.7500),
+        (30, 'asian_handicap', '0', 'home', 2.2000), (30, 'asian_handicap', '0', 'away', 1.7500);
+    `);
+    const portalPrices = async () => (await db.query(`
+      SELECT fixture_id, outcome, line, price, bookmaker, available_at, source_priority
+      FROM odds_read_v1.odds_price WHERE source = 'asian_odds_portal'
+      ORDER BY source_record, outcome
+    `)).rows;
+    await writeCanonicalCaptures(pool);
+    assert.deepEqual(await portalPrices(), []);
+    await publishReadContract(db, { owner, reader, asianHandicapZero: true });
+    await publishReadContract(db, { owner, reader, asianHandicapZero: true });
+    const portalImport = await writeCanonicalCaptures(pool, undefined, true);
+    assert.equal(portalImport.prices, 4);
+    assert.equal(portalImport.results, 0);
+    assert.equal((await writeCanonicalCaptures(pool, undefined, true)).prices, 0);
+    await db.query(`SET ROLE ${readerRole}`);
+    const portalAfterWrite = await portalPrices().finally(() => db.query('RESET ROLE'));
+    assert.deepEqual(portalAfterWrite, [
+      { fixture_id: fixtureId, outcome: 'away', price: '1.8000', bookmaker: null,
+        available_at: new Date('2026-12-06T12:45Z'), line: '0', source_priority: 2 },
+      { fixture_id: fixtureId, outcome: 'home', price: '2.1500', bookmaker: null,
+        available_at: new Date('2026-12-06T12:45Z'), line: '0', source_priority: 2 },
+      { fixture_id: upcomingAfterWrite[0].id, outcome: 'away', price: '1.7500', bookmaker: 'bet365',
+        available_at: new Date('2026-12-11T18:00Z'), line: '0', source_priority: 2 },
+      { fixture_id: upcomingAfterWrite[0].id, outcome: 'home', price: '2.2000', bookmaker: 'bet365',
+        available_at: new Date('2026-12-11T18:00Z'), line: '0', source_priority: 2 },
+    ]);
+
     await db.query(`GRANT UPDATE (kickoff_at) ON odds_read_v1.fixture TO ${groupRole}`);
     await db.query(`GRANT ${groupRole} TO ${readerRole}`);
     await assert.rejects(publishReadContract(db, { owner, reader }), /inherits write access/);
     await db.query(`REVOKE ${groupRole} FROM ${readerRole}`);
     await transferCanonicalStorage(db, { ...handoff, direction: 'to-smartbet' });
+    assert.deepEqual(await portalPrices(), portalAfterWrite);
     assert.deepEqual(await published(), afterWrite);
     assert.deepEqual(await upcoming(), upcomingAfterWrite);
     assert.deepEqual(await results(), resultsAfterWrite);

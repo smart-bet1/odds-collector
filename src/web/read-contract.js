@@ -1,7 +1,8 @@
 import pg from 'pg';
 
 const contract = 'odds_read_v1';
-const sourcePriority = "CASE source WHEN 'primatips' THEN 0 WHEN 'odds_history' THEN 1 END AS source_priority";
+const sourcePriority = `CASE source WHEN 'primatips' THEN 0 WHEN 'odds_history' THEN 1
+  WHEN 'asian_odds_portal' THEN 2 END AS source_priority`;
 const views = {
   championship: 'id, name, created_at',
   team: 'id, name, created_at',
@@ -13,11 +14,12 @@ const views = {
   collected_capture_import: 'capture_id, outcome, reason, retryable, issues, imported_at',
 };
 
-export async function publishReadContract(db, { owner, reader }) {
+export async function publishReadContract(db, { owner, reader, asianHandicapZero = false }) {
   const ownerRole = pg.escapeIdentifier(owner);
   const readerRole = pg.escapeIdentifier(reader);
   await db.query('BEGIN');
   try {
+    if (asianHandicapZero) await db.query("SET LOCAL lock_timeout = '10s'");
     await db.query("SELECT pg_advisory_xact_lock(hashtext('odds_read_v1'))");
     const { rows: [roles] } = await db.query(`
       SELECT NOT writer.rolsuper AND NOT consumer.rolsuper
@@ -32,6 +34,17 @@ export async function publishReadContract(db, { owner, reader }) {
       SELECT CASE WHEN to_regclass('odds_data.fixture') IS NOT NULL
                   THEN 'odds_data' ELSE 'public' END AS schema
     `);
+    if (asianHandicapZero) {
+      if (storage.schema !== 'odds_data') throw new Error('Transfer canonical storage before adding AsianOddsPortal');
+      await db.query(`
+        ALTER TABLE odds_data.odds_price
+          DROP CONSTRAINT IF EXISTS odds_price_source_check,
+          ADD CONSTRAINT odds_price_source_check CHECK (
+            source IN ('primatips', 'odds_history')
+            OR (source = 'asian_odds_portal' AND market = 'asian_handicap' AND line = '0')
+          )
+      `);
+    }
     const tables = Object.keys(views).map((table) => `${storage.schema}.${table}`).join(', ');
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${contract} AUTHORIZATION ${ownerRole}`);
     const { rows: [schema] } = await db.query(`
