@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Pool } from 'pg';
+import type { LocalHandicap } from './local-handicap.ts';
 import type { ArchiveFixture, ArchiveOffer, Capture, FixtureCapture, UpcomingFixture, UpcomingOffer, WebFixture } from './types.ts';
 
 const primaryCapture = `(
@@ -222,6 +223,61 @@ export function createWebStore(pool: Pool) {
           AND latest.home_goals IS NOT NULL AND latest.away_goals IS NOT NULL
       `, [start, end]);
       return rows;
+    },
+
+    async saveLocalHandicap(offers: LocalHandicap[], apply: boolean) {
+      const insert = apply ? `
+        INSERT INTO odds_collector.fixture_capture (
+          fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
+          home_goals, away_goals, bookmaker, quote_phase, capture_kind, capture_key
+        )
+        SELECT fixture_id, source_url, competition, fixture_date, kickoff_at, home, away,
+          home_goals, away_goals, bookmaker, quote_phase, 'archive', capture_key
+        FROM matched
+        ON CONFLICT (fixture_id, capture_key) DO NOTHING
+        RETURNING id, fixture_id, capture_key
+      ` : 'SELECT NULL::bigint AS id, NULL::uuid AS fixture_id, NULL::text AS capture_key WHERE false';
+      const write = apply ? `
+        INSERT INTO odds_collector.odds (capture_id, market, line, selection, price)
+        SELECT inserted.id, 'asian_handicap', '0', quote.selection, quote.price
+        FROM inserted JOIN matched USING (fixture_id, capture_key)
+        CROSS JOIN LATERAL (VALUES ('home', matched.home_price), ('away', matched.away_price)) quote(selection, price)
+        RETURNING 1
+      ` : 'SELECT 1 WHERE false';
+      const { rows: [report] } = await pool.query<{
+        matched: number; already_staged: number; prices_written: number; unmatched: string[];
+      }>(`
+        WITH candidates AS (
+          SELECT * FROM jsonb_to_recordset($1::jsonb) AS candidate(
+            collector_fixture_id uuid, competition text, kickoff_utc timestamptz, home text, away text,
+            home_goals int, away_goals int, source_url text, bookmaker text, capture_key text,
+            quote_phase text, home_price numeric(9,4), away_price numeric(9,4)
+          )
+        ), matched AS (
+          SELECT f.id AS fixture_id, latest.fixture_date, latest.kickoff_at, candidate.*
+          FROM candidates candidate JOIN odds_collector.fixture f
+            ON f.id = candidate.collector_fixture_id AND f.provider = 'primatips'
+          CROSS JOIN LATERAL (
+            SELECT * FROM odds_collector.fixture_capture c
+            WHERE c.fixture_id = f.id AND ${primaryCapture}
+              AND c.source_url ~ '^https?://(www[.])?primatips[.]com/'
+            ORDER BY c.received_at DESC, c.id DESC
+            LIMIT 1
+          ) latest
+          WHERE latest.kickoff_at < CURRENT_TIMESTAMP
+            AND ROW(latest.competition, latest.kickoff_at, latest.home_team, latest.away_team,
+                    latest.home_goals, latest.away_goals)
+              = ROW(candidate.competition, candidate.kickoff_utc, candidate.home, candidate.away,
+                    candidate.home_goals, candidate.away_goals)
+        ), inserted AS (${insert}), written AS (${write})
+        SELECT (SELECT count(*)::int FROM matched) AS matched,
+               (SELECT count(*)::int FROM matched JOIN odds_collector.fixture_capture USING (fixture_id, capture_key))
+                 AS already_staged,
+               (SELECT count(*)::int FROM written) AS prices_written,
+               ARRAY(SELECT collector_fixture_id FROM candidates EXCEPT SELECT fixture_id FROM matched) AS unmatched
+      `, [JSON.stringify(offers)]);
+      if (!report) throw new Error('Local handicap query returned no result');
+      return report;
     },
 
     async saveAsianHandicapArchive(offer: ArchiveOffer, primary: ArchiveFixture) {

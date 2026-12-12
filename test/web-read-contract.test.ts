@@ -218,8 +218,8 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
     })));
     const results = async () => (await db.query(`
       SELECT id, fixture_id, home_goals, away_goals, available_at
-      FROM odds_read_v1.fixture_result ORDER BY id
-    `)).rows;
+      FROM odds_read_v1.fixture_result WHERE fixture_id = $1 ORDER BY id
+    `, [fixtureId])).rows;
     const resultsAfterWrite = await results();
     assert.deepEqual(resultsAfterWrite, [[2, 1], [3, 2]].map(([home, away], index) => ({
       id: String(3 + index), fixture_id: fixtureId, home_goals: home, away_goals: away,
@@ -292,10 +292,10 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
     assert.deepEqual(await portalPrices(), []);
     await publishReadContract(db, { owner, reader, asianHandicapZero: true });
     await publishReadContract(db, { owner, reader, asianHandicapZero: true });
-    const portalImport = await writeCanonicalCaptures(pool, undefined, true);
+    const portalImport = await writeCanonicalCaptures(pool, undefined, { asianHandicapZero: true });
     assert.equal(portalImport.prices, 4);
     assert.equal(portalImport.results, 0);
-    assert.equal((await writeCanonicalCaptures(pool, undefined, true)).prices, 0);
+    assert.equal((await writeCanonicalCaptures(pool, undefined, { asianHandicapZero: true })).prices, 0);
     await db.query(`SET ROLE ${readerRole}`);
     const portalAfterWrite = await portalPrices().finally(() => db.query('RESET ROLE'));
     assert.deepEqual(portalAfterWrite, [
@@ -309,12 +309,62 @@ test('publishes canonical data to a read-only role and keeps it visible after sc
         available_at: new Date('2026-12-11T18:00Z'), line: '0', source_priority: 2 },
     ]);
 
+    const vigarchive = 'https://www.kaggle.com/datasets/archangel0x01/football-odds-movements-2018-2026';
+    const footballCharts = 'https://www.football-charts.com/samples/fc-odds-archive-sample-germany2-2024-25.zip';
+    await db.query(`
+      INSERT INTO odds_collector.fixture VALUES ('6f4615ad-da09-4e16-9190-1c8621be0aa3', 'primatips', 'primary-3');
+      INSERT INTO odds_collector.fixture_capture (
+        id, fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
+        home_goals, away_goals, capture_kind, capture_key, received_at
+      ) SELECT 31, '6f4615ad-da09-4e16-9190-1c8621be0aa3', source_url, '2-bundesliga-germany',
+        fixture_date, kickoff_at, home_team, away_team, home_goals, away_goals, capture_kind, 'archive:2026-12-06', received_at
+      FROM odds_collector.fixture_capture WHERE id = 21
+    `);
+    const localCapture = async (id, primary, url, phase, observedAt = '2026-12-06T12:44:59Z') => {
+      await db.query(`
+        INSERT INTO odds_collector.fixture_capture (
+          id, fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
+          home_goals, away_goals, bookmaker, quote_phase, capture_kind, capture_key, received_at
+        ) SELECT $1, fixture_id, $2, competition, fixture_date, kickoff_at, home_team, away_team,
+          home_goals, away_goals, 'Pinnacle', $3, 'archive', $4, received_at
+        FROM odds_collector.fixture_capture WHERE id = $5
+      `, [id, url, phase, 'local-ah-zero:' + JSON.stringify([url, 'external', 'pinnacle', observedAt]), primary]);
+      await db.query(`INSERT INTO odds_collector.odds VALUES
+        ($1, 'asian_handicap', '0', 'home', 2.1500), ($1, 'asian_handicap', '0', 'away', 1.8000)
+      `, [id]);
+    };
+    await localCapture(32, 21, vigarchive, null);
+    await localCapture(33, 31, footballCharts, 'closing');
+    await localCapture(34, 21, vigarchive, null, '2026-12-06T12:45:00Z');
+    await localCapture(35, 21, vigarchive, null, '2026-12-06T12:44:00Z');
+    await db.query("DELETE FROM odds_collector.odds WHERE capture_id = 35 AND selection = 'away'");
+    const localPrices = async () => (await db.query(`
+      SELECT source, source_priority, line, count(*)::int AS prices, min(available_at) AS available_at
+      FROM odds_read_v1.odds_price WHERE source IN ('vigarchive', 'football_charts')
+      GROUP BY source, source_priority, line ORDER BY source_priority
+    `)).rows;
+    assert.equal((await writeCanonicalCaptures(pool)).prices, 0);
+    assert.deepEqual(await localPrices(), []);
+    await publishReadContract(db, { owner, reader, localHandicapZero: true });
+    const archiveImport = await writeCanonicalCaptures(pool, undefined, { localHandicapZero: true });
+    assert.equal(archiveImport.prices, 4);
+    assert.equal(archiveImport.results, 0);
+    assert.equal((await writeCanonicalCaptures(pool, undefined, { localHandicapZero: true })).prices, 0);
+    await publishReadContract(db, { owner, reader, asianHandicapZero: true });
+    await db.query(`SET ROLE ${readerRole}`);
+    const localAfterWrite = await localPrices().finally(() => db.query('RESET ROLE'));
+    assert.deepEqual(localAfterWrite, [
+      { source: 'football_charts', source_priority: 3, line: '0', prices: 2, available_at: new Date('2026-12-06T12:45Z') },
+      { source: 'vigarchive', source_priority: 4, line: '0', prices: 2, available_at: new Date('2026-12-06T12:45Z') },
+    ]);
+
     await db.query(`GRANT UPDATE (kickoff_at) ON odds_read_v1.fixture TO ${groupRole}`);
     await db.query(`GRANT ${groupRole} TO ${readerRole}`);
     await assert.rejects(publishReadContract(db, { owner, reader }), /inherits write access/);
     await db.query(`REVOKE ${groupRole} FROM ${readerRole}`);
     await transferCanonicalStorage(db, { ...handoff, direction: 'to-smartbet' });
     assert.deepEqual(await portalPrices(), portalAfterWrite);
+    assert.deepEqual(await localPrices(), localAfterWrite);
     assert.deepEqual(await published(), afterWrite);
     assert.deepEqual(await upcoming(), upcomingAfterWrite);
     assert.deepEqual(await results(), resultsAfterWrite);

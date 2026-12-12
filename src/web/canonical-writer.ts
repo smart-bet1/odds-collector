@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { readCanonicalBatch } from './canonical-captures.ts';
-import type { CanonicalCapture, CanonicalRejection } from './canonical-captures.ts';
+import type { CanonicalCapture, CanonicalRejection, HandicapSources } from './canonical-captures.ts';
 import { canonicalWriterLock } from './canonical-storage.ts';
 
 const jobName = 'odds-write-canonical';
@@ -132,12 +132,12 @@ async function saveReceipts(db: PoolClient, receipts: Receipt[]) {
   })))]);
 }
 
-async function processBatch(pool: Pool, after: string, totals: WriteTotals, asianHandicapZero: boolean) {
+async function processBatch(pool: Pool, after: string, totals: WriteTotals, handicapSources: HandicapSources) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [canonicalWriterLock]);
-    const batch = await readCanonicalBatch(db, after, batchSize, asianHandicapZero);
+    const batch = await readCanonicalBatch(db, after, batchSize, handicapSources);
     if (!batch) {
       await db.query('COMMIT');
       return null;
@@ -171,35 +171,39 @@ async function processBatch(pool: Pool, after: string, totals: WriteTotals, asia
   }
 }
 
-export async function writeCanonicalCaptures(pool: Pool, signal?: AbortSignal, asianHandicapZero = false) {
+export async function writeCanonicalCaptures(pool: Pool, signal?: AbortSignal, handicapSources: HandicapSources = {}) {
   const totals: WriteTotals = { fixtures: 0, prices: 0, results: 0, captures: 0, rejected: 0, dropped: 0 };
   let after: string | null = '0';
   while (after !== null) {
     signal?.throwIfAborted();
-    after = await processBatch(pool, after, totals, asianHandicapZero);
+    after = await processBatch(pool, after, totals, handicapSources);
   }
   return totals;
 }
 
 export async function registerCanonicalWriter(boss: PgBoss, pool: Pool,
-  { asianHandicapZero = false, log = console.log }:
-    { asianHandicapZero?: boolean; log?: typeof console.log } = {}) {
-  // Fail startup if the flag was enabled before the database handoff.
+  { log = console.log, ...handicapSources }: HandicapSources & { log?: typeof console.log } = {}) {
+  // Start only once the storage and the source-specific constraints are available.
   await pool.query('SELECT capture_id FROM odds_data.collected_capture_import LIMIT 0');
-  if (asianHandicapZero) {
-    const { rows: [schema] } = await pool.query<{ ready: boolean }>(`
-      SELECT EXISTS (
+  const requiredSources = [
+    ...(handicapSources.asianHandicapZero ? ['asian_odds_portal'] : []),
+    ...(handicapSources.localHandicapZero ? ['football_charts', 'vigarchive'] : []),
+  ];
+  if (requiredSources.length) {
+    const { rows } = await pool.query<{ source: string }>(`
+      SELECT source FROM unnest($1::text[]) AS source
+      WHERE NOT EXISTS (
         SELECT FROM pg_constraint WHERE conrelid = 'odds_data.odds_price'::regclass
           AND conname = 'odds_price_source_check'
-          AND strpos(pg_get_constraintdef(oid), 'asian_odds_portal') > 0
-      ) AND strpos(pg_get_viewdef('odds_read_v1.odds_price'::regclass), 'asian_odds_portal') > 0 AS ready
-    `);
-    if (!schema?.ready) throw new Error('Publish AsianOddsPortal handicap zero before enabling its writer');
+          AND strpos(pg_get_constraintdef(oid), source) > 0
+      ) OR strpos(pg_get_viewdef('odds_read_v1.odds_price'::regclass), source) = 0
+    `, [requiredSources]);
+    if (rows.length) throw new Error(`Publish handicap zero sources before enabling their writer: ${rows.map(({ source }) => source).join(', ')}`);
   }
   await boss.createQueue(jobName, { policy: 'exclusive', retryLimit: 4, retryDelay: 60 });
   await boss.work(jobName, async ([job]) => {
     if (!job) return;
-    const totals = await writeCanonicalCaptures(pool, job.signal, asianHandicapZero);
+    const totals = await writeCanonicalCaptures(pool, job.signal, handicapSources);
     log(JSON.stringify({ event: 'web_canonical_written', ...totals }));
   });
   await boss.schedule(jobName, '10 * * * *', {}, { missed: 'once', tz: 'UTC' });

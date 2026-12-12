@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
+import { csvFields } from './csv.ts'
 
 const sources = [
   'https://www.football-charts.com/samples/fc-odds-archive-sample-germany2-2024-25.zip',
@@ -47,18 +48,6 @@ const outputDirectory = resolve(values['output-dir'])
 const cacheDirectory = join(outputDirectory, 'cache')
 mkdirSync(cacheDirectory, { recursive: true })
 const staging = mkdtempSync(join(outputDirectory, '.import-'))
-
-function csvFields(line: string) {
-  const field = /(?:"((?:[^"]|"")*)"|([^",]*))(,|$)/y
-  const result = []
-  for (;;) {
-    const token = field.exec(line)
-    if (!token) throw new Error('Invalid CSV field')
-    const [, quoted, plain, separator] = token
-    result.push(quoted === undefined ? (plain ?? '') : quoted.replaceAll('""', '"'))
-    if (!separator) return result
-  }
-}
 
 async function* csvFromZip(archive: string, entries: string[], table: string): AsyncGenerator<Record<string, string>> {
   const matches = entries.filter(entry => basename(entry) === `${table}.csv`)
