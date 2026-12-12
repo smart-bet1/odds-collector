@@ -18,6 +18,7 @@ const config = z.object({
   ODDS_WEB_ODDS_HISTORY_AH_ZERO: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_CANONICAL_WRITER: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_CANONICAL_ASIAN_ODDS_PORTAL_ZERO: z.enum(['true', 'false']).default('false'),
+  ODDS_WEB_CANONICAL_LOCAL_HANDICAP_ZERO: z.enum(['true', 'false']).default('false'),
 });
 
 const providers = {
@@ -51,6 +52,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, now = new Date()) {
     ODDS_WEB_ODDS_HISTORY_AH_ZERO: handicapBackfill,
     ODDS_WEB_CANONICAL_WRITER: canonicalWriter,
     ODDS_WEB_CANONICAL_ASIAN_ODDS_PORTAL_ZERO: asianHandicapZero,
+    ODDS_WEB_CANONICAL_LOCAL_HANDICAP_ZERO: localHandicapZero,
   } = parsed.data;
   if (source !== 'primatips' && !archiveDate) {
     throw new Error('Set ODDS_WEB_ARCHIVE_DATE for this provider');
@@ -70,18 +72,22 @@ export function readWebConfig(env: NodeJS.ProcessEnv, now = new Date()) {
   if (asianHandicapZero === 'true' && canonicalWriter !== 'true') {
     throw new Error('ODDS_WEB_CANONICAL_ASIAN_ODDS_PORTAL_ZERO requires ODDS_WEB_CANONICAL_WRITER');
   }
+  if (localHandicapZero === 'true' && canonicalWriter !== 'true') {
+    throw new Error('ODDS_WEB_CANONICAL_LOCAL_HANDICAP_ZERO requires ODDS_WEB_CANONICAL_WRITER');
+  }
   return {
     connectionString, source, archiveDate,
     handicapBackfill: handicapBackfill === 'true',
     upcomingHandicap: upcomingHandicap === 'true',
     canonicalWriter: canonicalWriter === 'true',
     asianHandicapZero: asianHandicapZero === 'true',
+    localHandicapZero: localHandicapZero === 'true',
   };
 }
 
 export async function startWebWorker(env: NodeJS.ProcessEnv) {
   const { connectionString, source, archiveDate, handicapBackfill, upcomingHandicap,
-    canonicalWriter, asianHandicapZero } = readWebConfig(env);
+    canonicalWriter, asianHandicapZero, localHandicapZero } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
   const boss = new PgBoss({
@@ -97,7 +103,7 @@ export async function startWebWorker(env: NodeJS.ProcessEnv) {
   try {
     await prepareWebSchema(pool);
     await boss.start();
-    if (canonicalWriter) await registerCanonicalWriter(boss, pool, { asianHandicapZero });
+    if (canonicalWriter) await registerCanonicalWriter(boss, pool, { asianHandicapZero, localHandicapZero });
     await registerWebJobs(boss, provider, createWebStore(pool), {
       archiveDate,
       upcomingHandicap: upcomingHandicap ? createAsianOddsPortalProvider() : undefined,

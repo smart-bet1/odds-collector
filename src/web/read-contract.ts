@@ -1,9 +1,10 @@
 import pg from 'pg';
 import type { ClientBase } from 'pg';
+import type { HandicapSources } from './canonical-captures.ts';
 
 const contract = 'odds_read_v1';
 const sourcePriority = `CASE source WHEN 'primatips' THEN 0 WHEN 'odds_history' THEN 1
-  WHEN 'asian_odds_portal' THEN 2 END AS source_priority`;
+  WHEN 'asian_odds_portal' THEN 2 WHEN 'football_charts' THEN 3 WHEN 'vigarchive' THEN 4 END AS source_priority`;
 const views = {
   championship: 'id, name, created_at',
   team: 'id, name, created_at',
@@ -15,13 +16,13 @@ const views = {
   collected_capture_import: 'capture_id, outcome, reason, retryable, issues, imported_at',
 };
 
-export async function publishReadContract(db: ClientBase, { owner, reader, asianHandicapZero = false }:
-  { owner: string; reader: string; asianHandicapZero?: boolean }) {
+export async function publishReadContract(db: ClientBase, { owner, reader, asianHandicapZero = false, localHandicapZero = false }:
+  { owner: string; reader: string } & HandicapSources) {
   const ownerRole = pg.escapeIdentifier(owner);
   const readerRole = pg.escapeIdentifier(reader);
   await db.query('BEGIN');
   try {
-    if (asianHandicapZero) await db.query("SET LOCAL lock_timeout = '10s'");
+    if (asianHandicapZero || localHandicapZero) await db.query("SET LOCAL lock_timeout = '10s'");
     await db.query("SELECT pg_advisory_xact_lock(hashtext('odds_read_v1'))");
     const { rows: [roles] } = await db.query<{ valid: boolean }>(`
       SELECT NOT writer.rolsuper AND NOT consumer.rolsuper
@@ -37,14 +38,22 @@ export async function publishReadContract(db: ClientBase, { owner, reader, asian
                   THEN 'odds_data' ELSE 'public' END AS schema
     `);
     if (!storage) throw new Error('Could not locate canonical storage');
-    if (asianHandicapZero) {
-      if (storage.schema !== 'odds_data') throw new Error('Transfer canonical storage before adding AsianOddsPortal');
+    if (asianHandicapZero || localHandicapZero) {
+      if (storage.schema !== 'odds_data') throw new Error('Transfer canonical storage before adding handicap zero sources');
+      const { rows: [existing] } = await db.query<{ definition: string }>(`
+        SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+        WHERE conrelid = 'odds_data.odds_price'::regclass AND conname = 'odds_price_source_check'
+      `);
+      const zeroSources = [
+        ...(asianHandicapZero || existing?.definition.includes("'asian_odds_portal'") ? ['asian_odds_portal'] : []),
+        ...(localHandicapZero || existing?.definition.includes("'football_charts'") ? ['football_charts', 'vigarchive'] : []),
+      ].map(pg.escapeLiteral).join(', ');
       await db.query(`
         ALTER TABLE odds_data.odds_price
           DROP CONSTRAINT IF EXISTS odds_price_source_check,
           ADD CONSTRAINT odds_price_source_check CHECK (
             source IN ('primatips', 'odds_history')
-            OR (source = 'asian_odds_portal' AND market = 'asian_handicap' AND line = '0')
+            OR (source IN (${zeroSources}) AND market = 'asian_handicap' AND line = '0')
           )
       `);
     }

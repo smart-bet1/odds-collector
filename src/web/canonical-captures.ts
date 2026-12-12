@@ -1,5 +1,8 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { localArchiveSources, localObservationPrefix, parseLocalObservationKey } from './local-handicap-source.ts';
+
+export type HandicapSources = { asianHandicapZero?: boolean; localHandicapZero?: boolean };
 
 const sources = new Map([
   ['primatips.com', { name: 'primatips', phase: null }],
@@ -42,7 +45,7 @@ const identityFields = z.object({
 });
 
 type CanonicalIdentity = z.infer<typeof identityFields>;
-type CaptureRow = Pick<z.infer<typeof captureFields>, 'fixture_id' | 'source_url'> & { id: string };
+type CaptureRow = Pick<z.infer<typeof captureFields>, 'fixture_id' | 'source_url'> & { id: string; capture_key: string };
 type PriceRow = { capture_id: string; market: string; line: string; selection: string; price: string };
 type CanonicalOffer = { market: string; line: string; outcome: string };
 type CanonicalPrices = {
@@ -104,18 +107,18 @@ function capturePrices(entries: PriceRow[]): CanonicalPrices | CanonicalRejectio
   return { prices, dropped };
 }
 
-function rejectAsianHandicap(row: z.infer<typeof captureFields>, identity: CanonicalIdentity,
-  odds: CanonicalPrices): CanonicalRejection | undefined {
+function rejectHandicap(row: z.infer<typeof captureFields>, identity: CanonicalIdentity,
+  odds: CanonicalPrices, archive: boolean): CanonicalRejection | undefined {
   if (row.provider !== 'primatips' || row.competition !== identity.competition ||
       row.home_team !== identity.home_team || row.away_team !== identity.away_team ||
       row.kickoff_at?.getTime() !== identity.kickoff_at.getTime()) {
     return { reason: 'handicap fixture differs from PrimaTips', retryable: true };
   }
-  if (row.quote_phase === 'closing') {
+  if (archive) {
     if (row.capture_kind !== 'archive' || row.received_at < identity.kickoff_at ||
         row.home_goals === null || row.away_goals === null ||
         row.home_goals !== identity.home_goals || row.away_goals !== identity.away_goals) {
-      return { reason: 'invalid closing handicap capture', retryable: true };
+      return { reason: 'invalid archived handicap capture', retryable: true };
     }
   } else if (row.quote_phase !== null || row.capture_kind !== 'refresh' ||
              row.received_at >= identity.kickoff_at || row.home_goals !== null || row.away_goals !== null) {
@@ -128,7 +131,7 @@ function rejectAsianHandicap(row: z.infer<typeof captureFields>, identity: Canon
 }
 
 function normalize(capture: CaptureRow, identity: CanonicalIdentity | undefined, entries: PriceRow[],
-  asianHandicapZero: boolean):
+  { asianHandicapZero, localHandicapZero }: HandicapSources):
   CanonicalCapture | CanonicalRejection {
   const parsed = captureFields.safeParse(capture);
   if (!parsed.success) {
@@ -138,7 +141,10 @@ function normalize(capture: CaptureRow, identity: CanonicalIdentity | undefined,
   const sourceUrl = capture.source_url;
   const hostname = new URL(sourceUrl).hostname.replace(/^www\./, '');
   const isAsianOddsPortal = asianHandicapZero && hostname === 'asianoddsportal.com';
-  const source = isAsianOddsPortal ? { name: 'asian_odds_portal' } : sources.get(hostname);
+  const localArchive = localHandicapZero && Object.hasOwn(localArchiveSources, sourceUrl)
+    ? localArchiveSources[sourceUrl as keyof typeof localArchiveSources] : undefined;
+  const source = localArchive ? { name: localArchive.source, phase: localArchive.phase }
+    : isAsianOddsPortal ? { name: 'asian_odds_portal' } : sources.get(hostname);
   if (!source) return { reason: 'unknown source', retryable: true, issues: { sourceUrl } };
   if ('phase' in source && row.quote_phase !== source.phase) {
     return { reason: 'unsupported quote phase', retryable: true, issues: { quotePhase: row.quote_phase } };
@@ -161,8 +167,15 @@ function normalize(capture: CaptureRow, identity: CanonicalIdentity | undefined,
   }
   const odds = capturePrices(entries);
   if ('reason' in odds) return odds;
-  if (isAsianOddsPortal) {
-    const invalidHandicap = rejectAsianHandicap(row, identity, odds);
+  if (localArchive) {
+    const observation = parseLocalObservationKey(capture.capture_key);
+    if (!observation || observation[0] !== sourceUrl || !row.bookmaker ||
+      !(Date.parse(observation[3]) < row.kickoff_at.getTime()) || row.competition !== localArchive.competition) {
+      return { reason: 'invalid local archive provenance', retryable: false };
+    }
+  }
+  if (isAsianOddsPortal || localArchive) {
+    const invalidHandicap = rejectHandicap(row, identity, odds, Boolean(localArchive) || row.quote_phase === 'closing');
     if (invalidHandicap) return invalidHandicap;
   }
 
@@ -183,16 +196,17 @@ function normalize(capture: CaptureRow, identity: CanonicalIdentity | undefined,
   };
 }
 
-export async function readCanonicalBatch(db: PoolClient, after: string, limit: number, asianHandicapZero: boolean) {
+export async function readCanonicalBatch(db: PoolClient, after: string, limit: number, handicapSources: HandicapSources) {
   // An ID is only a cursor within this run. Later transactions can commit lower capture IDs.
   const { rows: captures } = await db.query<CaptureRow>(`
     SELECT c.*, f.provider, f.external_id
     FROM odds_collector.fixture_capture c JOIN odds_collector.fixture f ON f.id = c.fixture_id
-    WHERE c.id > $1 AND NOT EXISTS (
+    WHERE c.id > $1 AND ($3::boolean OR NOT starts_with(c.capture_key, $4))
+      AND NOT EXISTS (
       SELECT FROM odds_data.collected_capture_import i WHERE i.capture_id = c.id AND NOT i.retryable
     )
     ORDER BY c.id LIMIT $2
-  `, [after, limit]);
+  `, [after, limit, handicapSources.localHandicapZero ?? false, localObservationPrefix]);
   const last = captures.at(-1);
   if (!last) return null;
 
@@ -222,7 +236,7 @@ export async function readCanonicalBatch(db: PoolClient, after: string, limit: n
   const rejected: (CanonicalRejection & { captureId: string })[] = [];
   for (const row of captures) {
     const normalized = normalize(row, identitiesByFixture.get(row.fixture_id),
-      pricesByCapture.get(row.id) ?? [], asianHandicapZero);
+      pricesByCapture.get(row.id) ?? [], handicapSources);
     if ('reason' in normalized) rejected.push({ ...normalized, captureId: row.id });
     else accepted.push(normalized);
   }
