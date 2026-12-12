@@ -132,12 +132,12 @@ async function saveReceipts(db: PoolClient, receipts: Receipt[]) {
   })))]);
 }
 
-async function processBatch(pool: Pool, after: string, totals: WriteTotals) {
+async function processBatch(pool: Pool, after: string, totals: WriteTotals, asianHandicapZero: boolean) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [canonicalWriterLock]);
-    const batch = await readCanonicalBatch(db, after, batchSize);
+    const batch = await readCanonicalBatch(db, after, batchSize, asianHandicapZero);
     if (!batch) {
       await db.query('COMMIT');
       return null;
@@ -171,23 +171,35 @@ async function processBatch(pool: Pool, after: string, totals: WriteTotals) {
   }
 }
 
-export async function writeCanonicalCaptures(pool: Pool, signal?: AbortSignal) {
+export async function writeCanonicalCaptures(pool: Pool, signal?: AbortSignal, asianHandicapZero = false) {
   const totals: WriteTotals = { fixtures: 0, prices: 0, results: 0, captures: 0, rejected: 0, dropped: 0 };
   let after: string | null = '0';
   while (after !== null) {
     signal?.throwIfAborted();
-    after = await processBatch(pool, after, totals);
+    after = await processBatch(pool, after, totals, asianHandicapZero);
   }
   return totals;
 }
 
-export async function registerCanonicalWriter(boss: PgBoss, pool: Pool, log = console.log) {
+export async function registerCanonicalWriter(boss: PgBoss, pool: Pool,
+  { asianHandicapZero = false, log = console.log }:
+    { asianHandicapZero?: boolean; log?: typeof console.log } = {}) {
   // Fail startup if the flag was enabled before the database handoff.
   await pool.query('SELECT capture_id FROM odds_data.collected_capture_import LIMIT 0');
+  if (asianHandicapZero) {
+    const { rows: [schema] } = await pool.query<{ ready: boolean }>(`
+      SELECT EXISTS (
+        SELECT FROM pg_constraint WHERE conrelid = 'odds_data.odds_price'::regclass
+          AND conname = 'odds_price_source_check'
+          AND strpos(pg_get_constraintdef(oid), 'asian_odds_portal') > 0
+      ) AND strpos(pg_get_viewdef('odds_read_v1.odds_price'::regclass), 'asian_odds_portal') > 0 AS ready
+    `);
+    if (!schema?.ready) throw new Error('Publish AsianOddsPortal handicap zero before enabling its writer');
+  }
   await boss.createQueue(jobName, { policy: 'exclusive', retryLimit: 4, retryDelay: 60 });
   await boss.work(jobName, async ([job]) => {
     if (!job) return;
-    const totals = await writeCanonicalCaptures(pool, job.signal);
+    const totals = await writeCanonicalCaptures(pool, job.signal, asianHandicapZero);
     log(JSON.stringify({ event: 'web_canonical_written', ...totals }));
   });
   await boss.schedule(jobName, '10 * * * *', {}, { missed: 'once', tz: 'UTC' });

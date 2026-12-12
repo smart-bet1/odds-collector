@@ -237,7 +237,27 @@ export function createWebStore(pool: Pool) {
         quotePhase: 'closing',
         quotes: offer.quotes,
       };
-      return saveCapture(fixture, { kind: 'archive', key: `asian-odds-portal:closing:${offer.externalId}` }, `
+      let key = `asian-odds-portal:closing:${offer.externalId}`;
+      if (offer.quotes.length === 2 && offer.quotes.every(({ line }) => line === '0')) {
+        const { rows: [previous] } = await pool.query<{ has_zero_pair: boolean }>(`
+          SELECT EXISTS (
+            SELECT FROM odds_collector.fixture_capture c
+            JOIN odds_collector.odds o ON o.capture_id = c.id
+            WHERE c.fixture_id = $1 AND c.capture_key = $2 AND c.quote_phase = 'closing'
+              AND ROW(c.kickoff_at, c.home_goals, c.away_goals) = ROW($3::timestamptz, $4::int, $5::int)
+              AND ROW(c.competition, c.home_team, c.away_team) = ROW($6::text, $7::text, $8::text)
+              AND o.market = 'asian_handicap' AND o.line = '0' AND o.selection IN ('home', 'away')
+            GROUP BY c.id HAVING count(*) = 2
+          ) AS has_zero_pair
+        `, [primary.fixtureId, key, primary.kickoffAt, primary.homeGoals, primary.awayGoals,
+          primary.competition, primary.homeTeam, primary.awayTeam]);
+        if (!previous?.has_zero_pair) {
+          const identity = [primary.competition, primary.homeTeam, primary.awayTeam,
+            primary.kickoffAt, primary.homeGoals, primary.awayGoals];
+          key += `:zero:${JSON.stringify(identity)}`;
+        }
+      }
+      return saveCapture(fixture, { kind: 'archive', key }, `
         SELECT latest.fixture_id AS id
         FROM (
           SELECT c.fixture_id, c.competition, c.fixture_date, c.kickoff_at,

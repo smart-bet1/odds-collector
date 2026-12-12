@@ -80,6 +80,17 @@ test('selects only complete fixtures and never calls the writer in dry-run', asy
   assert.equal(writes.length, 1);
   assert.equal(writes[0][1].fixtureId, fixture.fixtureId);
 
+  const zeroOffer = { ...offer, quotes: offer.quotes.map((quote) => ({ ...quote, line: '0' })) };
+  const zeroStore = { ...store, primaryArchive: async () => [{ ...fixture, coreMarkets: [] }] };
+  const zeroPreview = await backfillAsianHandicap({ fixtures: async () => [zeroOffer] }, zeroStore,
+    { ...options, zeroOnly: true });
+  assert.deepEqual(zeroPreview.fixtureIds, [fixture.fixtureId]);
+  const nonzeroPreview = await backfillAsianHandicap({
+    fixtures: async () => [{ ...offer, quotes: offer.quotes.map((quote) => ({ ...quote, line: '-0.5' })) }],
+  }, store, { ...options, zeroOnly: true });
+  assert.deepEqual(nonzeroPreview.fixtureIds, []);
+  assert.equal(writes.length, 1);
+
   for (const [prima, offers] of [
     [[fixture, { ...fixture, fixtureId: 'duplicate' }], [offer]],
     [[fixture], [offer, { ...offer, externalId: 'mt_12', quotes: [] }]],
@@ -177,11 +188,23 @@ test('keeps archive writes append-only and idempotent on the stored fixture', {
       [origin, 'closing', null, 'asian_handicap', '-0.25', 'home', '1.9750'],
     ]);
 
+    const updatedOffer = { ...offer, quotes: offer.quotes.map((quote) => ({ ...quote, line: '0' })) };
+    const zero = { fixtures: async () => [updatedOffer] };
+    const zeroOptions = { ...options, apply: true, zeroOnly: true };
+    const writes = await Promise.all([
+      backfillAsianHandicap(zero, store, zeroOptions),
+      backfillAsianHandicap(zero, store, zeroOptions),
+    ]);
+    assert.equal(writes.reduce((total, result) => total + result.pricesWritten, 0), 2);
+    const withZero = await verify();
+    assert.deepEqual(withZero.slice(0, prices.length), prices);
+    assert.deepEqual(withZero.slice(prices.length).map(({ line }) => line), ['0', '0']);
+
     await store.save('primatips', { ...primary, score: { home: 2, away: 0 }, quotes: [] }, {
       kind: 'refresh', key: 'refresh:sma-142-corrected-score',
     });
     assert.deepEqual(await store.saveAsianHandicapArchive(offer, target), { matched: false, prices: 0 });
-    assert.deepEqual(await verify(), prices);
+    assert.deepEqual(await verify(), withZero);
   } finally {
     await pool.end();
   }
