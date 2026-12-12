@@ -120,7 +120,7 @@ node --env-file-if-exists=.env src/web/asian-handicap-cli.ts \
 подключение `ODDS_ADMIN_DATABASE_URL` и существующие роли коллектора и Smart Bet:
 
 ```sh
-node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app
+node src/web/read-contract-cli.ts --owner odds_web --reader smartbet_app
 ```
 
 Команда повторяема. На этапе перехода представления читают существующие
@@ -137,7 +137,7 @@ node src/web/read-contract-cli.js --owner odds_web --reader smartbet_app
    `--legacy-owner` задаёт текущего владельца таблиц Smart Bet.
 
    ```sh
-   node src/web/canonical-storage-cli.js to-collector \
+   node src/web/canonical-storage-cli.ts to-collector \
      --owner odds_web --reader smartbet_app --legacy-owner smartbet
    ```
 

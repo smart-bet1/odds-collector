@@ -1,4 +1,5 @@
 import pg from 'pg';
+import type { ClientBase } from 'pg';
 
 export const canonicalWriterLock = 'fixtures.import-collected-odds';
 
@@ -11,9 +12,11 @@ const routines = [
   'fixture_recompute_available_at', 'fixture_result_set_available_at', 'odds_price_set_available_at',
 ];
 
-const qualified = (schema, names) => names.map((name) => `${schema}.${name}`).join(', ');
+type StorageSchema = 'public' | 'odds_data';
+type StorageTransfer = { direction: string; owner: string; reader: string; legacyOwner: string };
+const qualified = (schema: StorageSchema, names: string[]) => names.map((name) => `${schema}.${name}`).join(', ');
 
-async function replaceAvailabilityRoutines(db, schema) {
+async function replaceAvailabilityRoutines(db: ClientBase, schema: StorageSchema) {
   await db.query(`
     CREATE OR REPLACE FUNCTION ${schema}.odds_price_set_available_at()
     RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -52,8 +55,8 @@ async function replaceAvailabilityRoutines(db, schema) {
   `);
 }
 
-async function verifyRoles(db, owner, reader, legacyOwner) {
-  const { rows: [roles] } = await db.query(`
+async function verifyRoles(db: ClientBase, owner: string, reader: string, legacyOwner: string) {
+  const { rows: [roles] } = await db.query<{ valid: boolean }>(`
     SELECT NOT writer.rolsuper AND NOT consumer.rolsuper
       AND reader_schema.oid IS NOT NULL AND reader_schema.nspowner = writer.oid
       AND NOT pg_has_role(consumer.oid, writer.oid, 'MEMBER')
@@ -67,18 +70,18 @@ async function verifyRoles(db, owner, reader, legacyOwner) {
   }
 }
 
-async function verifyTableOwners(db, schema, owner) {
-  const { rows: [row] } = await db.query(`
+async function verifyTableOwners(db: ClientBase, schema: StorageSchema, owner: string) {
+  const { rows: [row] } = await db.query<{ owned: number }>(`
     SELECT count(*)::int AS owned
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relname = ANY($2::text[])
       AND pg_get_userbyid(c.relowner) = $3
   `, [schema, tables, owner]);
-  if (row.owned !== tables.length) throw new Error(`Expected canonical tables owned by ${owner} in ${schema}`);
+  if (row?.owned !== tables.length) throw new Error(`Expected canonical tables owned by ${owner} in ${schema}`);
 }
 
-async function verifyConsumerAccess(db, reader) {
-  const { rows: [row] } = await db.query(`
+async function verifyConsumerAccess(db: ClientBase, reader: string) {
+  const { rows: [row] } = await db.query<{ has_direct_access: boolean }>(`
     SELECT has_schema_privilege($1, 'odds_data', 'USAGE,CREATE')
       OR has_schema_privilege($1, 'odds_collector', 'USAGE,CREATE') OR EXISTS (
       SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -91,12 +94,12 @@ async function verifyConsumerAccess(db, reader) {
       )
     ) AS has_direct_access
   `, [reader, [...tables, ...sequences]]);
-  if (row.has_direct_access) throw new Error('The Smart Bet role still inherits access to collector storage');
+  if (!row || row.has_direct_access) throw new Error('The Smart Bet role still inherits access to collector storage');
 }
 
 // Stop the current writer before moving storage. The existing views and foreign keys keep pointing
 // at the same objects, including after rollback. Owned sequences move with their tables.
-export async function transferCanonicalStorage(db, { direction, owner, reader, legacyOwner }) {
+export async function transferCanonicalStorage(db: ClientBase, { direction, owner, reader, legacyOwner }: StorageTransfer) {
   if (direction !== 'to-collector' && direction !== 'to-smartbet') {
     throw new Error('Use to-collector or to-smartbet');
   }
@@ -116,10 +119,10 @@ export async function transferCanonicalStorage(db, { direction, owner, reader, l
 
     if (movingToCollector) {
       await db.query(`CREATE SCHEMA IF NOT EXISTS odds_data AUTHORIZATION ${ownerRole}`);
-      const { rows: [schema] } = await db.query(`
+      const { rows: [schema] } = await db.query<{ owned: boolean }>(`
         SELECT pg_get_userbyid(nspowner) = $1 AS owned FROM pg_namespace WHERE nspname = 'odds_data'
       `, [owner]);
-      if (!schema.owned) throw new Error('The collector role must own odds_data');
+      if (!schema?.owned) throw new Error('The collector role must own odds_data');
     }
 
     for (const table of tables) {

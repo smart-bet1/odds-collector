@@ -2,7 +2,7 @@ import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { z } from 'zod';
 import { createAsianOddsPortalProvider } from './asian-odds-portal.ts';
-import { registerCanonicalWriter } from './canonical-writer.js';
+import { registerCanonicalWriter } from './canonical-writer.ts';
 import { registerWebJobs } from './jobs.ts';
 import { day } from './observation.ts';
 import { createOddsHistoryProvider } from './odds-history.ts';
