@@ -6,28 +6,33 @@ import { archiveUrl, backfillFootballCharts, backfillFootballChartsSample } from
 import { createWebStore, prepareWebSchema } from './store.js';
 
 export async function runFootballChartsBackfill(args, env) {
-  const { values: { sample, archive } } = parseArgs({
+  const { values: { sample, archive, apply = false } } = parseArgs({
     args,
-    options: { sample: { type: 'boolean' }, archive: { type: 'string' } },
+    options: { sample: { type: 'boolean' }, archive: { type: 'string' }, apply: { type: 'boolean' } },
   });
   if (Boolean(sample) === Boolean(archive)) {
-    throw new Error('Usage: job-cli.js web-backfill --sample | --archive PATH');
+    throw new Error('Usage: job-cli.js web-backfill (--sample | --archive PATH) [--apply]');
   }
   const database = z.url({ protocol: /^postgres(ql)?$/ }).safeParse(env.ODDS_DATABASE_URL);
   if (!database.success) throw new Error('Set ODDS_DATABASE_URL');
 
-  const pool = new pg.Pool({ connectionString: database.data, connectionTimeoutMillis: 10000 });
+  const connection = new URL(database.data);
+  if (!apply) {
+    const options = [connection.searchParams.get('options'), '-c default_transaction_read_only=on'];
+    connection.searchParams.set('options', options.filter(Boolean).join(' '));
+  }
+  const pool = new pg.Pool({ connectionString: connection.href, connectionTimeoutMillis: 10000 });
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   try {
-    await prepareWebSchema(pool);
+    if (apply) await prepareWebSchema(pool);
     const store = createWebStore(pool);
     const result = sample
-      ? await backfillFootballChartsSample(store, controller.signal)
-      : await backfillFootballCharts(store, resolve(archive), archiveUrl, controller.signal);
-    console.log(JSON.stringify({ event: 'web_football_charts_backfill', ...result }));
+      ? await backfillFootballChartsSample(store, controller.signal, { apply })
+      : await backfillFootballCharts(store, resolve(archive), archiveUrl, controller.signal, { apply });
+    console.log(JSON.stringify({ event: 'web_football_charts_backfill', applied: apply, ...result }));
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

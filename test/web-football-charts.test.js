@@ -49,9 +49,10 @@ test('Football Charts backfills complete markets and reports the missing ones', 
     await save('charts-ambiguous-2', { homeTeam: 'Kaiserslautern' });
     await save('charts-wrong-kickoff', { homeTeam: 'Hamburger', kickoffAt: new Date(`${date}T13:30:00Z`) });
     await save('charts-corrected', { homeTeam: 'FC Koln' });
-    await save('charts-corrected', { homeTeam: 'FC Koln', score: { home: 4, away: 2 } }, 'charts-latest', 'refresh');
+    await save('charts-corrected', { homeTeam: 'FC Koln', score: { home: 4, away: 2 } }, 'refresh:charts-latest', 'refresh');
     await save('charts-market-fallback', { homeTeam: 'Magdeburg' });
-    await store.completeArchiveDay('primatips', date, 7);
+    await save('charts-source-duplicate', { homeTeam: 'Ulm 1846' });
+    await store.completeArchiveDay('primatips', date, 8);
 
     const close = `${date}T12:25:00Z`;
     const archive = join(dir, 'odds.zip');
@@ -61,11 +62,11 @@ test('Football Charts backfills complete markets and reports the missing ones', 
       'matches.csv': [
         matchHeader, match('chartA', 'Karlsruher SC'), match('chartB', 'Hannover', 'Paderborn'),
         match('chartC', 'Kaiserslautern'), match('chartD', 'Hamburger SV'), match('chartE', 'FC Koln'),
-        match('chartF', 'Magdeburg'),
+        match('chartF', 'Magdeburg'), match('chartG', 'Ulm'), match('chartH', 'Ulm 1846'),
       ],
       'odds_ah.csv': [
         'op_id,bookmaker_id,bookmaker,line,close_at,close_home,close_away',
-        ...['chartA', 'chartB', 'chartC', 'chartD', 'chartE', 'chartF'].map((id) =>
+        ...['chartA', 'chartB', 'chartC', 'chartD', 'chartE', 'chartF', 'chartG', 'chartH'].map((id) =>
           `${id},16,Bet365,0,${close},1.90,1.98`),
         `chartA,2,Other,0,${close},1.90,`,
         `chartA,2,Other,-0.25,${close},1.90,1.98`,
@@ -82,19 +83,24 @@ test('Football Charts backfills complete markets and reports the missing ones', 
       writeFile(join(dir, name), lines.join('\n') + '\n')));
     execFileSync('zip', ['-q', archive, ...Object.keys(files)], { cwd: dir });
 
-    const first = await backfillFootballCharts(store, archive, source, signal);
-    const second = await backfillFootballCharts(store, archive, source, signal);
+    const preview = await backfillFootballCharts(store, archive, source, signal);
+    const apply = { apply: true };
+    const first = await backfillFootballCharts(store, archive, source, signal, apply);
+    const second = await backfillFootballCharts(store, archive, source, signal, apply);
     const { unmatchedFixtures, ...counts } = first;
     assert.deepEqual(unmatchedFixtures.map(({ externalId, reason }) => [externalId, reason]),
-      [['chartC', 'ambiguous'], ['chartD', 'missing'], ['chartE', 'missing']]);
+      [['chartC', 'ambiguous'], ['chartD', 'missing'], ['chartE', 'missing'],
+        ['chartG', 'ambiguous'], ['chartH', 'ambiguous']]);
     assert.deepEqual({ ...counts, incomplete: first.incomplete.map(({ primaTipsId, missingMarkets }) =>
       ({ primaTipsId, missingMarkets })) }, {
-      matched: 3, unmatched: 3, captures: 6, prices: 13, invalidRows: 1, complete: 2,
+      matched: 3, unmatched: 5, captures: 6, prices: 13, invalidRows: 1, complete: 2,
+      handicapZero: 3, newHandicapZero: 3,
       incomplete: [
         { primaTipsId: 'charts-partial', missingMarkets: ['btts'] },
       ],
     });
-    assert.deepEqual(second, { ...first, captures: 0, prices: 0 });
+    assert.deepEqual(preview, { ...first, captures: 0, prices: 0 });
+    assert.deepEqual(second, { ...preview, newHandicapZero: 0 });
 
     const { rows } = await pool.query(`
       SELECT c.bookmaker, c.quote_phase, c.source_url, c.provider_observed_at, c.received_at,
@@ -116,9 +122,9 @@ test('Football Charts backfills complete markets and reports the missing ones', 
       ? line.replace('1.98', '2.02')
       : line).join('\n') + '\n');
     execFileSync('zip', ['-q', archive, ahFile], { cwd: dir });
-    const correction = await backfillFootballCharts(store, archive, source, signal);
-    const repeatedCorrection = await backfillFootballCharts(store, archive, source, signal);
-    assert.deepEqual(correction, { ...first, captures: 1, prices: 2 });
+    const correction = await backfillFootballCharts(store, archive, source, signal, apply);
+    const repeatedCorrection = await backfillFootballCharts(store, archive, source, signal, apply);
+    assert.deepEqual(correction, { ...second, captures: 1, prices: 2 });
     assert.deepEqual(repeatedCorrection, second);
     assert.deepEqual(await store.requiredMarketCoverage([], requiredMarkets), { complete: 0, incomplete: [] });
   } finally {

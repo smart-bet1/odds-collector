@@ -114,10 +114,11 @@ function readClosing(row, market, fixture) {
   };
 }
 
-export async function backfillFootballCharts(store, archive, source, signal) {
+export async function backfillFootballCharts(store, archive, source, signal, { apply = false } = {}) {
   const entries = zipEntries(archive);
   const matches = new Map();
   const candidates = new Map();
+  const byFixtureId = new Map();
   const unmatchedFixtures = [];
   const counts = { matched: 0, captures: 0, prices: 0, invalidRows: 0 };
   for await (const row of csvFromZip(archive, entries, 'matches')) {
@@ -143,11 +144,28 @@ export async function backfillFootballCharts(store, archive, source, signal) {
         reason: matching.length ? 'ambiguous' : 'missing',
       });
     } else {
-      counts.matched++;
+      const { fixtureId } = matching[0];
+      if (!byFixtureId.has(fixtureId)) byFixtureId.set(fixtureId, []);
+      byFixtureId.get(fixtureId).push(fixture.externalId);
     }
     matches.set(fixture.externalId, { fixture, candidate: matching.length === 1 ? matching[0] : undefined });
   }
 
+  for (const [fixtureId, externalIds] of byFixtureId) {
+    if (externalIds.length === 1) continue;
+    byFixtureId.delete(fixtureId);
+    for (const externalId of externalIds) {
+      const { fixture } = matches.get(externalId);
+      const { fixtureDate, homeTeam, awayTeam } = fixture;
+      unmatchedFixtures.push({ externalId, fixtureDate, homeTeam, awayTeam, reason: 'ambiguous' });
+      matches.delete(externalId);
+    }
+  }
+
+  const fixtureIds = [...byFixtureId.keys()];
+  counts.matched = fixtureIds.length;
+  const before = await store.requiredMarketCoverage(fixtureIds, requiredMarkets);
+  const offered = new Map();
   for (const market of requiredMarkets) {
     for await (const row of csvFromZip(archive, entries, market.file)) {
       signal.throwIfAborted();
@@ -156,27 +174,41 @@ export async function backfillFootballCharts(store, archive, source, signal) {
       const closing = readClosing(row, market, match.fixture);
       if (closing === null) counts.invalidRows++;
       if (!closing) continue;
-      const prices = await store.saveFootballCharts(match.candidate, match.fixture, closing);
-      if (prices) counts.captures++;
-      counts.prices += prices;
+      const { fixtureId } = match.candidate;
+      if (!offered.has(fixtureId)) offered.set(fixtureId, new Set());
+      offered.get(fixtureId).add(market.market);
+      if (apply) {
+        const prices = await store.saveFootballCharts(match.candidate, match.fixture, closing);
+        if (prices) counts.captures++;
+        counts.prices += prices;
+      }
     }
   }
 
-  const coverage = await store.requiredMarketCoverage(
-    [...new Set([...matches.values()].map(({ candidate }) => candidate?.fixtureId).filter(Boolean))],
-    requiredMarkets,
-  );
-  return { ...counts, unmatched: unmatchedFixtures.length, ...coverage, unmatchedFixtures };
+  const after = apply ? await store.requiredMarketCoverage(fixtureIds, requiredMarkets) : {
+    incomplete: before.incomplete.map(({ fixtureId, primaTipsId, missingMarkets }) => ({
+      fixtureId, primaTipsId,
+      missingMarkets: missingMarkets.filter((market) => !offered.get(fixtureId)?.has(market)),
+    })).filter(({ missingMarkets }) => missingMarkets.length),
+  };
+  const missingHandicapZero = ({ incomplete }) =>
+    incomplete.filter(({ missingMarkets }) => missingMarkets.includes('asian_handicap')).length;
+  const handicapZero = counts.matched - missingHandicapZero(after);
+  return {
+    ...counts, unmatched: unmatchedFixtures.length,
+    handicapZero, newHandicapZero: missingHandicapZero(before) - missingHandicapZero(after),
+    complete: counts.matched - after.incomplete.length, incomplete: after.incomplete, unmatchedFixtures,
+  };
 }
 
-export async function backfillFootballChartsSample(store, signal) {
+export async function backfillFootballChartsSample(store, signal, options) {
   const directory = await mkdtemp(join(tmpdir(), 'odds-football-charts-'));
   try {
     const archive = join(directory, 'sample.zip');
     const response = await fetch(sampleUrl, { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) });
     if (!response.ok || !response.body) throw new Error(`Football Charts archive HTTP ${response.status}`);
     await pipeline(Readable.fromWeb(response.body), createWriteStream(archive), { signal });
-    return await backfillFootballCharts(store, archive, sampleUrl, signal);
+    return await backfillFootballCharts(store, archive, sampleUrl, signal, options);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
