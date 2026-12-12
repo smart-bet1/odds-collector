@@ -12,7 +12,6 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
-    "allowJs": true,
     "isolatedModules": true,
     "noEmit": true,
     "skipLibCheck": true,

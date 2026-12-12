@@ -1,25 +1,33 @@
-import { readCanonicalBatch } from './canonical-captures.js';
-import { canonicalWriterLock } from './canonical-storage.js';
+import type { Pool, PoolClient } from 'pg';
+import type { PgBoss } from 'pg-boss';
+import { readCanonicalBatch } from './canonical-captures.ts';
+import type { CanonicalCapture, CanonicalRejection } from './canonical-captures.ts';
+import { canonicalWriterLock } from './canonical-storage.ts';
 
 const jobName = 'odds-write-canonical';
 const batchSize = 500;
 
+type FixtureMatch = { id: string } | CanonicalRejection;
+type Receipt = { captureId: string } & Partial<CanonicalRejection>;
+type WriteTotals = { fixtures: number; prices: number; results: number; captures: number; rejected: number; dropped: number };
+
 const identities = {
   league: ['championship', 'championship_alias', 'championship_id'],
   team: ['team', 'team_alias', 'team_id'],
-};
+} as const;
 
-async function aliasId(db, kind, source, name) {
+async function aliasId(db: PoolClient, kind: keyof typeof identities, source: string, name: string) {
   const [table, alias, key] = identities[kind];
-  const { rows: [existing] } = await db.query(
+  const { rows: [existing] } = await db.query<{ id: string }>(
     `SELECT ${key} AS id FROM odds_data.${alias} WHERE source = $1 AND source_name = $2`,
     [source, name],
   );
   if (existing) return existing.id;
-  const { rows: [created] } = await db.query(
+  const { rows: [created] } = await db.query<{ id: string }>(
     `INSERT INTO odds_data.${table} (id, name) VALUES (gen_random_uuid(), $1) RETURNING id`,
     [name],
   );
+  if (!created) throw new Error(`Could not create ${kind} identity`);
   await db.query(
     `INSERT INTO odds_data.${alias} (source, source_name, ${key}) VALUES ($1, $2, $3)`,
     [source, name, created.id],
@@ -27,8 +35,8 @@ async function aliasId(db, kind, source, name) {
   return created.id;
 }
 
-async function saveFixture(db, { identity, refs }, totals) {
-  const { rows: matches } = await db.query(`
+async function saveFixture(db: PoolClient, { identity, refs }: CanonicalCapture, totals: WriteTotals): Promise<FixtureMatch> {
+  const { rows: matches } = await db.query<{ fixture_id: string }>(`
     SELECT DISTINCT ref.fixture_id FROM odds_data.fixture_ref ref
     JOIN jsonb_to_recordset($1::jsonb) AS candidate(source text, external_id text)
       USING (source, external_id)
@@ -71,10 +79,11 @@ async function saveFixture(db, { identity, refs }, totals) {
         IS DISTINCT FROM ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz)
     `, [...fields, id]);
   } else {
-    const { rows: [created] } = await db.query(`
+    const { rows: [created] } = await db.query<{ id: string }>(`
       INSERT INTO odds_data.fixture (id, championship_id, home_team_id, away_team_id, kickoff_at, updated_at)
       VALUES (gen_random_uuid(), $1, $2, $3, $4, now()) RETURNING id
     `, fields);
+    if (!created) throw new Error('Could not create canonical fixture');
     id = created.id;
     totals.fixtures += 1;
   }
@@ -86,7 +95,7 @@ async function saveFixture(db, { identity, refs }, totals) {
   return { id };
 }
 
-async function saveRecords(db, capture, fixtureId, totals) {
+async function saveRecords(db: PoolClient, capture: CanonicalCapture, fixtureId: string, totals: WriteTotals) {
   const source = [capture.source, capture.sourceRecord, capture.sourceUrl, capture.receivedAt];
   if (capture.prices.length) {
     const { rowCount } = await db.query(`
@@ -97,7 +106,7 @@ async function saveRecords(db, capture, fixtureId, totals) {
       FROM jsonb_to_recordset($7::jsonb) AS odds(market text, line text, outcome text, price numeric)
       ON CONFLICT (source_record, market, line, outcome) DO NOTHING
     `, [fixtureId, ...source, capture.bookmaker, JSON.stringify(capture.prices)]);
-    totals.prices += rowCount;
+    totals.prices += rowCount ?? 0;
   }
   if (capture.result) {
     const { rowCount } = await db.query(`
@@ -106,11 +115,11 @@ async function saveRecords(db, capture, fixtureId, totals) {
       ) VALUES ($1, $2, $3, $4, $5, $6, $7)
       ON CONFLICT (source_record) DO NOTHING
     `, [fixtureId, capture.result.home, capture.result.away, ...source]);
-    totals.results += rowCount;
+    totals.results += rowCount ?? 0;
   }
 }
 
-async function saveReceipts(db, receipts) {
+async function saveReceipts(db: PoolClient, receipts: Receipt[]) {
   await db.query(`
     INSERT INTO odds_data.collected_capture_import (capture_id, outcome, reason, retryable, issues)
     SELECT capture_id, CASE WHEN reason IS NULL THEN 'imported' ELSE 'rejected' END,
@@ -123,7 +132,7 @@ async function saveReceipts(db, receipts) {
   })))]);
 }
 
-async function processBatch(pool, after, totals) {
+async function processBatch(pool: Pool, after: string, totals: WriteTotals) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
@@ -133,8 +142,8 @@ async function processBatch(pool, after, totals) {
       await db.query('COMMIT');
       return null;
     }
-    const fixtures = new Map();
-    const receipts = [...batch.rejected];
+    const fixtures = new Map<string, FixtureMatch>();
+    const receipts: Receipt[] = [...batch.rejected];
     for (const capture of batch.accepted) {
       const { external_id: collectorId } = capture.refs[1];
       let fixture = fixtures.get(collectorId);
@@ -162,9 +171,9 @@ async function processBatch(pool, after, totals) {
   }
 }
 
-export async function writeCanonicalCaptures(pool, signal) {
-  const totals = { fixtures: 0, prices: 0, results: 0, captures: 0, rejected: 0, dropped: 0 };
-  let after = '0';
+export async function writeCanonicalCaptures(pool: Pool, signal?: AbortSignal) {
+  const totals: WriteTotals = { fixtures: 0, prices: 0, results: 0, captures: 0, rejected: 0, dropped: 0 };
+  let after: string | null = '0';
   while (after !== null) {
     signal?.throwIfAborted();
     after = await processBatch(pool, after, totals);
@@ -172,11 +181,12 @@ export async function writeCanonicalCaptures(pool, signal) {
   return totals;
 }
 
-export async function registerCanonicalWriter(boss, pool, log = console.log) {
+export async function registerCanonicalWriter(boss: PgBoss, pool: Pool, log = console.log) {
   // Fail startup if the flag was enabled before the database handoff.
   await pool.query('SELECT capture_id FROM odds_data.collected_capture_import LIMIT 0');
   await boss.createQueue(jobName, { policy: 'exclusive', retryLimit: 4, retryDelay: 60 });
   await boss.work(jobName, async ([job]) => {
+    if (!job) return;
     const totals = await writeCanonicalCaptures(pool, job.signal);
     log(JSON.stringify({ event: 'web_canonical_written', ...totals }));
   });
