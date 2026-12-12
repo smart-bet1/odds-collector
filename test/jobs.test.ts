@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { backup } from 'node:sqlite';
 import test from 'node:test';
-import { checkHealth, runJob } from '../src/jobs.js';
-import { exportRecords, openStore } from '../src/store.js';
+import { checkHealth, runJob } from '../src/jobs.ts';
+import { exportRecords, openStore } from '../src/store.ts';
 
 const clock = () => new Date('2026-12-31T23:50:00.000Z');
 

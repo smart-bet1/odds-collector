@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const importer = fileURLToPath(new URL('../src/import-history.js', import.meta.url));
+const importer = fileURLToPath(new URL('../src/import-history.ts', import.meta.url));
 const germanySample = 'fc-odds-archive-sample-germany2-2024-25.zip';
 const estoniaSample = 'fc-odds-archive-sample-estonia-2021.zip';
 const open = '2024-08-02T18:00:00Z';

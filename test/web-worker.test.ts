@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
-import { registerWebJobs } from '../src/web/jobs.js';
-import { archiveDates, day, dayOffset } from '../src/web/observation.js';
-import { createWebStore, prepareWebSchema } from '../src/web/store.js';
+import { registerWebJobs } from '../src/web/jobs.ts';
+import { archiveDates, day, dayOffset } from '../src/web/observation.ts';
+import { createWebStore, prepareWebSchema } from '../src/web/store.ts';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
 

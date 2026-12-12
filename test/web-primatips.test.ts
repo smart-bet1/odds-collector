@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { archiveDates } from '../src/web/observation.js';
-import { readCalendar, readFixture } from '../src/web/primatips.js';
+import { archiveDates } from '../src/web/observation.ts';
+import { readCalendar, readFixture } from '../src/web/primatips.ts';
 
 const date = '2025-03-16';
 const calendar = `<title>Football Tips for Mar 16, 2025 | PrimaTips.com</title>

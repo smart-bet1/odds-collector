@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import { cellText, createHtmlReader, priceSchema } from './html.js';
+import { cellText, createHtmlReader, priceSchema } from './html.ts';
+import type { Quote, ReadFixtureOptions, Score, WebFixture, WebProvider } from './types.ts';
 
 const origin = 'https://primatips.com';
 const competitions = {
@@ -19,7 +20,10 @@ const calendarHeadingDate = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
 });
 
-const marketDefinitions = {
+type CalendarFixture = { externalId: string; sourceUrl: string; competition: keyof typeof competitions; score: Score | null };
+type MarketDefinition = Pick<Quote, 'market' | 'line'> & { selections: Record<string, string> };
+
+const marketDefinitions: Readonly<Record<string, MarketDefinition>> = {
   'Standard 1X2': {
     market: '1x2',
     line: '',
@@ -41,7 +45,7 @@ const marketDefinitions = {
   },
 };
 
-function marketDefinition(title) {
+function marketDefinition(title: string) {
   if (Object.hasOwn(marketDefinitions, title)) return marketDefinitions[title];
   const line = /^Over\/Under (\d+(?:\.\d+)?)$/.exec(title)?.[1];
   if (line)
@@ -52,7 +56,7 @@ function marketDefinition(title) {
     };
 }
 
-function readQuoteTable(body) {
+function readQuoteTable(body: string): Quote[] {
   const headings = Array.from(body.matchAll(/<th(?:\s[^>]*)?>([\s\S]*?)<\/th>/g), (cell) =>
     cellText(cell[1] ?? ''),
   );
@@ -85,13 +89,13 @@ function readQuoteTable(body) {
   });
 }
 
-function readQuotes(html) {
+function readQuotes(html: string) {
   return Array.from(html.matchAll(/<table class="odds">([\s\S]*?)<\/table>/g), ([, body]) =>
     readQuoteTable(body ?? ''),
   ).flat();
 }
 
-function kickoffTime(date, localTime, zone) {
+function kickoffTime(date: string, localTime: string | undefined, zone: string) {
   if (!localTime || !/^\d{2}:\d{2}$/.test(localTime)) return null;
   const local = Date.parse(`${date}T${localTime}:00Z`);
   if (!Number.isFinite(local)) return null;
@@ -118,7 +122,7 @@ function kickoffTime(date, localTime, zone) {
   return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
-export function readCalendar(html, date, { allowUnpublished = false } = {}) {
+export function readCalendar(html: string, date: string, { allowUnpublished = false } = {}): CalendarFixture[] {
   const requestedDate = new Date(`${date}T00:00:00Z`);
   const label = shortDate.format(requestedDate);
   const datedTitle = html.includes(`<title>Football Tips for ${label} | PrimaTips.com</title>`);
@@ -141,7 +145,7 @@ export function readCalendar(html, date, { allowUnpublished = false } = {}) {
       (link) => link[1],
     ),
   );
-  const fixtures = new Map();
+  const fixtures = new Map<string, CalendarFixture>();
   for (const entry of html.matchAll(
     /<a id="g_(\d+)" href="(\/tip\/[a-z\d-]+)" class="game">([\s\S]*?)<\/a>/g,
   )) {
@@ -168,7 +172,10 @@ export function readCalendar(html, date, { allowUnpublished = false } = {}) {
   return [...fixtures.values()];
 }
 
-export function readFixture(html, date, fixture, { refresh = false, now = () => new Date() } = {}) {
+export function readFixture(
+  html: string, date: string, fixture: CalendarFixture,
+  { refresh = false, now = () => new Date() }: ReadFixtureOptions = {},
+): WebFixture {
   const [year, month, day] = date.split('-');
   const league = competitions[fixture.competition];
   const title = html.match(/<h1 class="game-league">([^<]+)/)?.[1]?.trim();
@@ -197,13 +204,13 @@ export function readFixture(html, date, fixture, { refresh = false, now = () => 
   };
 }
 
-export function createPrimaTipsProvider(fetchPage = fetch) {
+export function createPrimaTipsProvider(fetchPage = fetch): WebProvider {
   const get = createHtmlReader('PrimaTips', fetchPage);
   return {
     name: 'primatips',
     async *fixtures(date, signal, options) {
       const listing = await get(`${origin}/tips/${date}`, signal);
-      for (const fixture of readCalendar(listing, date, { allowUnpublished: options?.refresh })) {
+      for (const fixture of readCalendar(listing, date, { allowUnpublished: options?.refresh ?? false })) {
         yield readFixture(await get(fixture.sourceUrl, signal), date, fixture, options);
       }
     },

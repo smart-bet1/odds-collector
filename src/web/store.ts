@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import type { Pool } from 'pg';
+import type { ArchiveFixture, ArchiveOffer, Capture, FixtureCapture, UpcomingFixture, UpcomingOffer, WebFixture } from './types.ts';
 
 const primaryCapture = `(
   c.capture_key LIKE 'refresh:%' OR c.capture_key = 'archive:' || to_char(c.fixture_date, 'YYYY-MM-DD')
 )`;
 
-export async function prepareWebSchema(pool) {
+export async function prepareWebSchema(pool: Pool) {
   const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
   const db = await pool.connect();
   try {
@@ -12,9 +14,10 @@ export async function prepareWebSchema(pool) {
     await db.query("SELECT pg_advisory_xact_lock(hashtext('odds_collector_schema'))");
     const {
       rows: [existing],
-    } = await db.query(`
+    } = await db.query<{ data: string | null; jobs: string | null }>(`
       SELECT to_regnamespace('odds_collector') AS data, to_regnamespace('odds_collector_jobs') AS jobs
     `);
+    if (!existing) throw new Error('Could not inspect collector schemas');
     if (!existing.data) await db.query('CREATE SCHEMA odds_collector');
     if (!existing.jobs) await db.query('CREATE SCHEMA odds_collector_jobs');
     await db.query(schema);
@@ -27,10 +30,10 @@ export async function prepareWebSchema(pool) {
   }
 }
 
-export function createWebStore(pool) {
+export function createWebStore(pool: Pool) {
   return {
-    async completedArchiveDays(provider, start, end) {
-      const { rows } = await pool.query(
+    async completedArchiveDays(provider: string, start: string, end: string) {
+      const { rows } = await pool.query<{ date: string }>(
         `
         SELECT to_char(fixture_date, 'YYYY-MM-DD') AS date
         FROM odds_collector.archive_day
@@ -41,17 +44,17 @@ export function createWebStore(pool) {
       return rows.map(({ date }) => date);
     },
 
-    async archiveDayComplete(provider, date) {
+    async archiveDayComplete(provider: string, date: string) {
       const { rowCount } = await pool.query(
         `
         SELECT 1 FROM odds_collector.archive_day WHERE provider = $1 AND fixture_date = $2
       `,
         [provider, date],
       );
-      return rowCount > 0;
+      return (rowCount ?? 0) > 0;
     },
 
-    async completeArchiveDay(provider, date, fixtures) {
+    async completeArchiveDay(provider: string, date: string, fixtures: number) {
       await pool.query(
         `
         INSERT INTO odds_collector.archive_day (provider, fixture_date, fixtures)
@@ -61,8 +64,8 @@ export function createWebStore(pool) {
       );
     },
 
-    async oddsHistoryDates(start, end, settledBefore) {
-      const { rows } = await pool.query(
+    async oddsHistoryDates(start: string, end: string, settledBefore: string) {
+      const { rows } = await pool.query<{ date: string }>(
         `
         SELECT DISTINCT to_char(c.fixture_date, 'YYYY-MM-DD') AS date
         FROM odds_collector.fixture_capture c
@@ -84,7 +87,7 @@ export function createWebStore(pool) {
       return rows.map(({ date }) => date);
     },
 
-    async save(provider, fixture, capture) {
+    async save(provider: string, fixture: WebFixture, capture: Capture) {
       // The row lock from the upsert lets concurrent captures resolve the same fixture ID.
       const { prices } = await saveCapture(fixture, capture, `
         INSERT INTO odds_collector.fixture (provider, external_id) VALUES ($14, $15)
@@ -95,7 +98,7 @@ export function createWebStore(pool) {
     },
 
     async upcomingPrimaTips() {
-      const { rows } = await pool.query(`
+      const { rows } = await pool.query<UpcomingFixture>(`
         SELECT candidate.fixture_id AS "fixtureId", latest.competition,
                to_char(latest.fixture_date, 'YYYY-MM-DD') AS "fixtureDate",
                latest.kickoff_at AS "kickoffAt",
@@ -131,9 +134,9 @@ export function createWebStore(pool) {
       return rows;
     },
 
-    async saveUpcomingHandicap(offer, fixture, capture) {
+    async saveUpcomingHandicap(offer: UpcomingOffer, fixture: UpcomingFixture, capture: Capture) {
       const { prices } = await saveCapture(
-        { ...fixture, sourceUrl: offer.sourceUrl, bookmaker: offer.bookmaker, quotes: offer.quotes },
+        { ...fixture, sourceUrl: offer.sourceUrl, bookmaker: offer.bookmaker ?? null, quotes: offer.quotes },
         capture,
         `
           SELECT latest.fixture_id AS id
@@ -156,8 +159,8 @@ export function createWebStore(pool) {
       return prices;
     },
 
-    async saveOddsHistoryHandicap(fixture, [homeTeam, awayTeam]) {
-      const capture = { kind: 'archive', key: `odds-history:ah-zero:${fixture.externalId}` };
+    async saveOddsHistoryHandicap(fixture: WebFixture, [homeTeam, awayTeam]: [string, string]) {
+      const capture: Capture = { kind: 'archive', key: `odds-history:ah-zero:${fixture.externalId}` };
       return saveCapture(fixture, capture, `
         SELECT DISTINCT c.fixture_id AS id
         FROM odds_collector.fixture_capture c
@@ -182,8 +185,8 @@ export function createWebStore(pool) {
         LIMIT 2
       `, [homeTeam, awayTeam]);
     },
-    async primaryArchive(start, end) {
-      const { rows } = await pool.query(`
+    async primaryArchive(start: string, end: string) {
+      const { rows } = await pool.query<ArchiveFixture>(`
         SELECT f.id AS "fixtureId", latest.competition,
                to_char(latest.fixture_date, 'YYYY-MM-DD') AS "fixtureDate",
                latest.kickoff_at AS "kickoffAt",
@@ -221,8 +224,8 @@ export function createWebStore(pool) {
       return rows;
     },
 
-    async saveAsianHandicapArchive(offer, primary) {
-      const fixture = {
+    async saveAsianHandicapArchive(offer: ArchiveOffer, primary: ArchiveFixture) {
+      const fixture: FixtureCapture = {
         sourceUrl: offer.sourceUrl,
         competition: primary.competition,
         fixtureDate: primary.fixtureDate,
@@ -252,8 +255,8 @@ export function createWebStore(pool) {
     },
   };
 
-  async function saveCapture(fixture, capture, fixtureQuery, fixtureParams) {
-    const { rows: [result] } = await pool.query(
+  async function saveCapture(fixture: FixtureCapture, capture: Capture, fixtureQuery: string, fixtureParams: string[]) {
+    const { rows: [result] } = await pool.query<{ matched: boolean; prices: number }>(
       `
       WITH fixture AS (${fixtureQuery}), capture AS (
         INSERT INTO odds_collector.fixture_capture (
@@ -295,6 +298,7 @@ export function createWebStore(pool) {
         ...fixtureParams,
       ],
     );
+    if (!result) throw new Error('Capture query returned no result');
     return result;
   }
 }

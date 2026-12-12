@@ -1,8 +1,10 @@
 import { z } from 'zod';
-import { createHtmlReader, priceSchema } from './html.js';
+import { createHtmlReader, priceSchema } from './html.ts';
+import type { createWebStore } from './store.ts';
+import type { ArchiveOffer, FixtureIdentity } from './types.ts';
 
 const origin = 'https://asianoddsportal.com';
-const leagues = new Map([
+const leagues = new Map<string, readonly [string, string, string]>([
   ['premier-league', ['Premier League', 'England', 'premier-league-england']],
   ['2-bundesliga', ['2. Bundesliga', 'Germany', '2-bundesliga-germany']],
 ]);
@@ -48,14 +50,14 @@ const teamAliases = new Map([
   ['tottenham hotspur', 'tottenham'], ['west ham', 'west ham utd'], ['west ham united', 'west ham utd'],
 ]);
 
-function teamKey(value) {
+function teamKey(value: string) {
   const clean = value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
     .replaceAll('ß', 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
   return teamAliases.get(clean) ?? clean;
 }
 
-function uniqueFixtures(fixtures) {
-  const byKey = new Map();
+function uniqueFixtures<T extends FixtureIdentity>(fixtures: T[]) {
+  const byKey = new Map<string, T | null>();
   for (const fixture of fixtures) {
     const key = JSON.stringify([
       fixture.competition, fixture.kickoffAt.toISOString(),
@@ -66,16 +68,20 @@ function uniqueFixtures(fixtures) {
   return byKey;
 }
 
-function archiveUrl(slug, page) {
+function archiveUrl(slug: string, page: number) {
   return `${origin}/history/${slug}${page === 1 ? '' : `?page=${page}`}`;
 }
 
-export function readArchivePage(html, slug, page) {
-  const [competitionName, country, competition] = leagues.get(slug);
+export function readArchivePage(html: string, slug: string, page: number) {
+  const league = leagues.get(slug);
+  if (!league) throw new Error(`Unknown AsianOddsPortal archive league: ${slug}`);
+  const [competitionName, country, competition] = league;
   const sourceUrl = archiveUrl(slug, page);
   const pagination = /(\d[\d,]*)[–-]\s*(\d[\d,]*)\s+of\s+(\d[\d,]*)\s+matches/.exec(html);
   if (!pagination) throw new Error(`AsianOddsPortal archive pagination missing: ${sourceUrl}`);
-  const [first, last, total] = pagination.slice(1).map((value) => Number(value.replaceAll(',', '')));
+  const first = Number(pagination[1]?.replaceAll(',', ''));
+  const last = Number(pagination[2]?.replaceAll(',', ''));
+  const total = Number(pagination[3]?.replaceAll(',', ''));
   if (!Number.isSafeInteger(total) || last < first || first !== (page - 1) * pageSize + 1
       || last !== Math.min(page * pageSize, total)) {
     throw new Error(`AsianOddsPortal archive pagination changed: ${sourceUrl}`);
@@ -87,10 +93,10 @@ export function readArchivePage(html, slug, page) {
     throw new Error(`AsianOddsPortal archive fixture count mismatch: ${sourceUrl}`);
   }
 
-  const fixtures = records.map(([record, externalId]) => {
-    const raw = Object.fromEntries([...record.matchAll(
+  const fixtures = records.map<ArchiveOffer>(([record, externalId = '']) => {
+    const raw: Record<string, unknown> = Object.fromEntries([...record.matchAll(
       /(?:\{|,)([a-z_]+):("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|null)(?=[,}])/g,
-    )].map(([, key, value]) => [
+    )].map(([, key = '', value = 'null']) => [
       key, decimalFields.has(key) && value !== 'null' ? value : JSON.parse(value),
     ]));
     if (raw.competition !== competitionName || raw.country !== country) {
@@ -99,8 +105,8 @@ export function readArchivePage(html, slug, page) {
     const identity = archiveIdentity.parse(raw);
     const parsed = closingPair.safeParse(raw);
     const pair = parsed.data;
-    const complete = pair && pair.ah_line !== null && pair.ah_home !== null && pair.ah_away !== null;
-    const line = complete ? String(pair.ah_line) : '';
+    const { ah_line: homeLine, ah_home: homePrice, ah_away: awayPrice } = pair ?? {};
+    const line = String(homeLine);
     return {
       externalId, sourceUrl, competition,
       kickoffAt: identity.kickoff_utc,
@@ -111,10 +117,10 @@ export function readArchivePage(html, slug, page) {
       quotePhase: 'closing',
       bookmaker: pair?.ah_book ?? null,
       malformedOffer: !parsed.success,
-      quotes: complete ? [
-        { market: 'asian_handicap', line, selection: 'home', price: pair.ah_home },
-        { market: 'asian_handicap', line, selection: 'away', price: pair.ah_away },
-      ] : [],
+      quotes: homeLine == null || homePrice == null || awayPrice == null ? [] : [
+        { market: 'asian_handicap', line, selection: 'home', price: homePrice },
+        { market: 'asian_handicap', line, selection: 'away', price: awayPrice },
+      ],
     };
   });
   return { fixtures, total };
@@ -123,8 +129,8 @@ export function readArchivePage(html, slug, page) {
 export function createAsianOddsArchive(fetchPage = fetch) {
   const get = createHtmlReader('AsianOddsPortal', fetchPage);
   return {
-    async fixtures(signal) {
-      const byId = new Map();
+    async fixtures(signal: AbortSignal) {
+      const byId = new Map<string, ArchiveOffer>();
       for (const slug of leagues.keys()) {
         let pages = 1;
         let expectedTotal;
@@ -145,7 +151,11 @@ export function createAsianOddsArchive(fetchPage = fetch) {
   };
 }
 
-export async function backfillAsianHandicap(provider, store, { start, end, apply = false, signal }) {
+export async function backfillAsianHandicap(
+  provider: ReturnType<typeof createAsianOddsArchive>,
+  store: Pick<ReturnType<typeof createWebStore>, 'primaryArchive' | 'saveAsianHandicapArchive'>,
+  { start, end, apply = false, signal }: { start: string; end: string; apply?: boolean; signal: AbortSignal },
+) {
   const sourceFixtures = await provider.fixtures(signal);
   const offers = uniqueFixtures(sourceFixtures);
   const primary = await store.primaryArchive(start, end);

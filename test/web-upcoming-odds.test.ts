@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import pg from 'pg';
-import { registerWebJobs } from '../src/web/jobs.js';
-import { archiveDates, day } from '../src/web/observation.js';
-import { createWebStore, prepareWebSchema } from '../src/web/store.js';
-import { upcomingDates, ingestDay } from '../src/web/ingest-day.js';
-import { ingestUpcomingHandicap, readUpcomingHandicap } from '../src/web/asian-odds-portal.js';
+import { registerWebJobs } from '../src/web/jobs.ts';
+import { archiveDates, day } from '../src/web/observation.ts';
+import { createWebStore, prepareWebSchema } from '../src/web/store.ts';
+import { upcomingDates, ingestDay } from '../src/web/ingest-day.ts';
+import { ingestUpcomingHandicap, readUpcomingHandicap } from '../src/web/asian-odds-portal.ts';
 
 const kickoff = new Date('2026-12-11T17:30:00Z');
 const now = new Date('2026-12-10T12:00:00Z');

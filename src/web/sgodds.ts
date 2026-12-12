@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import { cellText, closingQuote, createHtmlReader } from './html.js';
+import { cellText, closingQuote, createHtmlReader } from './html.ts';
+import type { Quote, WebFixture, WebProvider } from './types.ts';
 
 const archive = 'https://sgodds.com/football/results-past-odds';
 const competition = 'premier-league-england';
@@ -36,7 +37,7 @@ const months = new Map(
   ),
 );
 
-function archiveDate(label) {
+function archiveDate(label: string) {
   const parts = /^(?:[A-Za-z]{3}, )?(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/.exec(label);
   if (!parts) throw new Error('Unrecognized Sgodds date');
   return dateSchema.parse(
@@ -44,7 +45,7 @@ function archiveDate(label) {
   );
 }
 
-function readFixtureRow(row, date) {
+function readFixtureRow(row: string, date: string): WebFixture {
   const link =
     /<a href="(https:\/\/sgodds\.com\/football\/results-past-odds\/[a-z\d-]+-(\d+))"[^>]*>(.*?)<\/a>/is.exec(
       row,
@@ -71,7 +72,7 @@ function readFixtureRow(row, date) {
   };
 }
 
-export function readSgoddsCalendar(html, date) {
+export function readSgoddsCalendar(html: string, date: string) {
   const dates = [];
   const fixtures = [];
   const sections = html.split(/<div class="col-12 lead font-weight-bold">([^<]+)<\/div>/g);
@@ -103,7 +104,7 @@ const selections = new Map([
   ['Any Other Score', 'any_other'],
 ]);
 
-function selectionFor(label, fixture) {
+function selectionFor(label: string, fixture: Pick<WebFixture, 'homeTeam' | 'awayTeam'>) {
   if (label === fixture.homeTeam) return 'home';
   if (label === fixture.awayTeam) return 'away';
   if (/^(?:\d+(?:-\d+|\+)?|[HDA]-[HDA])$/.test(label)) return label.toLowerCase();
@@ -112,19 +113,19 @@ function selectionFor(label, fixture) {
   return selection;
 }
 
-function readHandicapLine(labels, homeTeam) {
+function readHandicapLine(labels: string[], homeTeam: string) {
   const line = labels.find((label) => label.startsWith(`${homeTeam} `))?.slice(homeTeam.length + 1);
   if (!line || !/^[+-]\d+(?:\.\d+)?$/.test(line)) throw new Error('Invalid Sgodds handicap line');
   return String(Number(line));
 }
 
-function matchingTotal(label, line) {
+function matchingTotal(label: string, line: string) {
   if (label === `Over ${line}`) return 'over';
   if (label === `Under ${line}`) return 'under';
   throw new Error(`Unknown Sgodds total selection: ${label}`);
 }
 
-function readMarketQuotes(heading, section, fixture) {
+function readMarketQuotes(heading: string, section: string, fixture: WebFixture): Quote[] {
   const total = /^(Halftime )?Total Goals Over\/Under (\d+(?:\.\d+)?)$/.exec(heading);
   let market = markets.get(heading);
   if (total) market = total[1] ? 'first_half_totals' : 'totals';
@@ -149,7 +150,7 @@ function readMarketQuotes(heading, section, fixture) {
   });
 }
 
-export function readSgoddsQuotes(html, fixture) {
+export function readSgoddsQuotes(html: string, fixture: WebFixture) {
   const title = /<h1 class="mt-1">(.*?)<small class="text-muted">\(([^<]+)\)<\/small><\/h1>/s.exec(
     html,
   );
@@ -171,18 +172,18 @@ export function readSgoddsQuotes(html, fixture) {
   return quotes;
 }
 
-function nextPage(page, date) {
+function nextPage(page: ReturnType<typeof readSgoddsCalendar>, date: string) {
   if (page.oldest < date) return;
   if (!page.next && page.oldest > date) throw new Error(`Sgodds archive does not reach ${date}`);
   return page.next;
 }
 
-export function createSgoddsProvider(fetchPage = fetch) {
+export function createSgoddsProvider(fetchPage = fetch): WebProvider {
   const get = createHtmlReader('Sgodds', fetchPage);
   return {
     name: 'sgodds',
     async *fixtures(date, signal) {
-      let url = archive;
+      let url: string | undefined = archive;
       const seen = new Set();
       const pages = new Set();
       while (url) {

@@ -1,20 +1,20 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { checkHealth, runJob } from './jobs.js';
-import { openStore } from './store.js';
+import { checkHealth, runJob } from './jobs.ts';
+import { openStore } from './store.ts';
 
 async function main() {
   const [name, ...extra] = process.argv.slice(2);
   if (name === 'web' && !extra.length) {
-    const { startWebWorker } = await import('./web/worker.js');
+    const { startWebWorker } = await import('./web/worker.ts');
     await startWebWorker(process.env);
     return;
   }
-  if (!['line', 'results', 'health'].includes(name) || extra.length) {
-    throw new Error('Usage: job-cli.js line|results|health|web');
+  if ((name !== 'line' && name !== 'results' && name !== 'health') || extra.length) {
+    throw new Error('Usage: job-cli.ts line|results|health|web');
   }
 
-  const key = process.env.API_FOOTBALL_KEY?.trim();
+  const key = process.env.API_FOOTBALL_KEY?.trim() ?? '';
   if (name !== 'health' && !key) throw new Error('Set API_FOOTBALL_KEY');
   const dbPath = process.env.COLLECTOR_DB || 'data/football.sqlite';
   const maxAgeMinutes = Number(process.env.COLLECTOR_MAX_AGE_MINUTES ?? '240');
@@ -43,6 +43,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({ event: 'job_failed', job: process.argv[2], error: error.message }));
+  console.error(JSON.stringify({ event: 'job_failed', job: process.argv[2], error: error instanceof Error ? error.message : String(error) }));
   process.exitCode = 1;
 });
