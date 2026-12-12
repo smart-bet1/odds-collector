@@ -54,12 +54,14 @@ export function matchFootyCheckFixtures(candidates, fixtures) {
   return matches;
 }
 
-export function footyCheckCoverage(candidates, snapshots, calendarDates) {
+export function footyCheckCoverage(candidates, snapshots, calendarDates, savedFixtures) {
   const byFixture = new Map(snapshots.map(({ candidate, snapshot }) => [candidate.fixtureId, snapshot]));
+  const savedMarkets = savedFixtures && new Map(savedFixtures.map(({ fixtureId, completeMarkets }) => [fixtureId, completeMarkets]));
   const report = {};
   for (const candidate of candidates) {
     const counts = report[candidate.competition] ??= {
       fixtures: 0, fixturesOnIndexedDates: 0, completeBefore: 0, matchedWithOdds: 0, footyCheckNine: 0, addedComplete: 0, completeAfter: 0,
+      handicapZeroBefore: 0, footyCheckHandicapZero: 0, addedHandicapZero: 0,
     };
     counts.fixtures += 1;
     if (candidate.kickoffAt && calendarDates.has(day(new Date(candidate.kickoffAt)))) counts.fixturesOnIndexedDates += 1;
@@ -67,9 +69,15 @@ export function footyCheckCoverage(candidates, snapshots, calendarDates) {
     if (completeBefore) counts.completeBefore += 1;
     const snapshot = byFixture.get(candidate.fixtureId);
     const added = new Set(snapshot?.quotes.map(({ market }) => market));
+    const after = new Set(savedMarkets ? savedMarkets.get(candidate.fixtureId) : [...candidate.completeMarkets, ...added]);
+    const hadHandicap = candidate.completeMarkets.includes('asian_handicap');
+    const offersHandicap = added.has('asian_handicap');
+    if (hadHandicap) counts.handicapZeroBefore += 1;
+    if (offersHandicap) counts.footyCheckHandicapZero += 1;
+    if (offersHandicap && !hadHandicap && after.has('asian_handicap')) counts.addedHandicapZero += 1;
     if (snapshot) counts.matchedWithOdds += 1;
     if (added.size === 4) counts.footyCheckNine += 1;
-    if (new Set([...candidate.completeMarkets, ...added]).size !== 4) continue;
+    if (after.size !== 4) continue;
     counts.completeAfter += 1;
     if (!completeBefore) counts.addedComplete += 1;
   }
@@ -106,5 +114,6 @@ export async function collectFootyCheck(provider, store, from, to, { signal, dry
       snapshots.push({ candidate, snapshot });
     }
   }
-  return { from, to, dryRun, savedPrices, leagues: footyCheckCoverage(candidates, snapshots, calendarDates) };
+  const savedFixtures = !dryRun && snapshots.length ? await store.footyCheckFixtures(from, to) : undefined;
+  return { from, to, dryRun, savedPrices, leagues: footyCheckCoverage(candidates, snapshots, calendarDates, savedFixtures) };
 }

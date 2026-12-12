@@ -32,7 +32,10 @@ test('reads only supported calendars and nine full-time Bet365 prices', () => {
 test('excludes incomplete groups, post-kickoff quotes and stale match pages', () => {
   const [fixture] = parseFootyCheckCalendar(calendar, date);
   assert.equal(parseFootyCheckOdds(fixturePage.replace('1.65', '1.00'), fixture).quotes.length, 7);
+  assert.equal(parseFootyCheckOdds(fixturePage.replace('Away +0</b>', 'Away -0.0</b>'), fixture).quotes.length, 9);
+  assert.equal(parseFootyCheckOdds(fixturePage.replace('Away +0</b>', 'Away -0.25</b>'), fixture).quotes.length, 7);
   assert.equal(parseFootyCheckOdds(fixturePage.replace('2026-11-29', '2026-12-06'), fixture), undefined);
+  assert.equal(parseFootyCheckOdds(fixturePage, fixture, new Date('2026-11-28T00:00:00Z')), undefined);
   assert.equal(parseFootyCheckOdds(fixturePage.replace('home-score">3', 'home-score">2'), fixture), undefined);
   assert.equal(parseFootyCheckOdds(fixturePage.replace('1576254', '1576255'), fixture), undefined);
   assert.equal(parseFootyCheckOdds(fixturePage.replace('data-status="FT"', 'data-status="NS"'), fixture), undefined);
@@ -71,5 +74,6 @@ test('measures all nine prices from source and merged markets independently with
   const result = await collectFootyCheck(provider, store, date, date, { dryRun: true, signal: new AbortController().signal });
   assert.deepEqual(result.leagues['2-bundesliga-germany'], {
     fixtures: 1, fixturesOnIndexedDates: 1, completeBefore: 0, matchedWithOdds: 1, footyCheckNine: 0, addedComplete: 1, completeAfter: 1,
+    handicapZeroBefore: 0, footyCheckHandicapZero: 1, addedHandicapZero: 1,
   });
 });

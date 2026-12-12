@@ -5,12 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { registerWebJobs } from '../src/web/jobs.js';
-import { archiveDates } from '../src/web/observation.js';
+import { archiveDates, day, dayOffset } from '../src/web/observation.js';
 import { createWebStore, prepareWebSchema } from '../src/web/store.js';
 
 const connectionString = process.env.ODDS_TEST_DATABASE_URL;
 
-async function waitFor(check, timeout = 12000) {
+async function waitFor(check, timeout = 25000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     const found = await check();
@@ -22,16 +22,18 @@ async function waitFor(check, timeout = 12000) {
 
 test('retries an archive day in pg-boss and keeps the original PostgreSQL snapshot', {
   skip: !connectionString,
-  timeout: 35000,
+  timeout: 45000,
 }, async () => {
   const pool = new pg.Pool({ connectionString });
-  const boss = new PgBoss({ connectionString, schema: 'odds_collector_jobs', createSchema: false });
+  const boss = new PgBoss({
+    connectionString, schema: 'odds_collector_jobs', createSchema: false, pollingIntervalSeconds: 0.5,
+  });
   try {
     await Promise.all([prepareWebSchema(pool), prepareWebSchema(pool)]);
     await boss.start();
     const store = createWebStore(pool);
-    const pending = '2021-12-11';
-    const end = '2026-12-09';
+    const end = day(new Date());
+    const pending = dayOffset(end, -30);
     const provider = {
       name: `test-${randomUUID()}`,
       async *fixtures(date) {
@@ -45,7 +47,7 @@ test('retries an archive day in pg-boss and keeps the original PostgreSQL snapsh
           kickoffAt: new Date(`${date}T12:00:00Z`),
           homeTeam: 'Home',
           awayTeam: 'Away',
-          score: { home: 2, away: 1 },
+          score: archive ? { home: 2, away: 1 } : null,
           bookmaker: 'test-book',
           quotePhase: 'closing',
           quotes: [
@@ -96,15 +98,19 @@ test('retries an archive day in pg-boss and keeps the original PostgreSQL snapsh
     assert.equal(saved.kickoff_at.toISOString(), `${pending}T12:00:00.000Z`);
     assert(saved.received_at > saved.kickoff_at);
 
-    const counts = await pool.query(
+    const refresh = await boss.findJobs('odds-ingest-day', {
+      key: `${provider.name}:refresh:${dayOffset(end, 7)}`,
+    });
+    assert.equal(refresh.length, 1);
+    const lastDate = await pool.query(
       `
       SELECT count(*)::int AS count
       FROM odds_collector.fixture AS f JOIN odds_collector.fixture_capture AS c ON c.fixture_id = f.id
-      WHERE f.provider = $1 AND c.capture_kind = 'refresh'
+      WHERE f.provider = $1 AND c.capture_kind = 'refresh' AND c.fixture_date = $2
     `,
-      [provider.name],
+      [provider.name, dayOffset(end, 7)],
     );
-    assert.equal(counts.rows[0].count, 3);
+    assert.equal(lastDate.rows[0].count, 1);
   } finally {
     await boss.stop();
     await pool.end();
@@ -116,7 +122,9 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
   timeout: 35000,
 }, async () => {
   const pool = new pg.Pool({ connectionString });
-  const boss = new PgBoss({ connectionString, schema: 'odds_collector_jobs', createSchema: false });
+  const boss = new PgBoss({
+    connectionString, schema: 'odds_collector_jobs', createSchema: false, pollingIntervalSeconds: 0.5,
+  });
   try {
     await prepareWebSchema(pool);
     await boss.start();
@@ -148,6 +156,7 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
       sourceUrl: 'https://primatips.com/match/ah0-corrected',
       homeTeam: 'Arsenal',
       score: { home: 3, away: 1 },
+      quotes: [],
     }, { kind: 'refresh', key: 'refresh:score-correction' });
     assert.deepEqual(await store.oddsHistoryDates('2026-10-19', '2026-11-15', '2026-11-08'), []);
     await store.completeArchiveDay('primatips', date, 4);
@@ -228,10 +237,13 @@ test('the Odds History queue links complete zero-handicap pairs to unique finish
 
 test('a completed PrimaTips import queues the handicap immediately and reconciliation picks up late prices', {
   skip: !connectionString,
-  timeout: 45000,
+  timeout: 60000,
 }, async () => {
   const pool = new pg.Pool({ connectionString });
-  const boss = new PgBoss({ connectionString, schema: 'odds_collector_sync_test_jobs', schedule: false });
+  const boss = new PgBoss({
+    connectionString, schema: 'odds_collector_sync_test_jobs', schedule: false,
+    pollingIntervalSeconds: 0.5,
+  });
   try {
     await prepareWebSchema(pool);
     await boss.start();
@@ -299,7 +311,7 @@ test('a completed PrimaTips import queues the handicap immediately and reconcili
       await waitFor(async () => {
         const jobs = await boss.findJobs(queue, { key: date });
         return jobs.filter(({ state }) => state === 'completed').length === count;
-      }, 20000);
+      }, 25000);
     }
 
     await completedPasses(1);

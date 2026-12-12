@@ -11,8 +11,12 @@ export async function runFootyCheck(env, args) {
   } });
   const { from, to, apply } = z.object({ from: z.iso.date(), to: z.iso.date(), apply: z.boolean() }).parse(values);
   if (from > to) throw new Error('FootyCheck --from must not be after --to');
-  const connectionString = z.url({ protocol: /^postgres(ql)?$/ }).parse(env.ODDS_DATABASE_URL);
-  const pool = new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 10000 });
+  const connection = new URL(z.url({ protocol: /^postgres(ql)?$/ }).parse(env.ODDS_DATABASE_URL));
+  if (!apply) {
+    const options = [connection.searchParams.get('options'), '-c default_transaction_read_only=on'];
+    connection.searchParams.set('options', options.filter(Boolean).join(' '));
+  }
+  const pool = new pg.Pool({ connectionString: connection.href, max: 1, connectionTimeoutMillis: 10000 });
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop);

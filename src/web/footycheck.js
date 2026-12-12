@@ -10,7 +10,7 @@ const competitions = new Map([
 
 const markets = [
   { title: 'match winner', market: '1x2', line: '', rows: [['Home', 'home'], ['Draw', 'draw'], ['Away', 'away']] },
-  { title: 'asian handicap', market: 'asian_handicap', line: '0', rows: [['Home +0', 'home'], ['Away +0', 'away']] },
+  { title: 'asian handicap', market: 'asian_handicap', line: '0', rows: [[/^Home [+-]?0(?:\.0+)?$/, 'home'], [/^Away [+-]?0(?:\.0+)?$/, 'away']] },
   { title: 'goals over/under', market: 'totals', line: '2.5', rows: [['Over 2.5', 'over'], ['Under 2.5', 'under']] },
   { title: 'both teams score', market: 'btts', line: '', rows: [['Yes', 'yes'], ['No', 'no']] },
 ];
@@ -58,7 +58,7 @@ function matchDetails(html, externalId, sourceUrl) {
   if (status === 'NS') return { kickoffAt, score: null };
 }
 
-export function parseFootyCheckOdds(html, fixture) {
+export function parseFootyCheckOdds(html, fixture, now = new Date()) {
   const details = matchDetails(html, fixture.externalId, fixture.sourceUrl);
   if (!details || +details.kickoffAt !== +fixture.kickoffAt
     || details.score?.home !== fixture.score?.home || details.score?.away !== fixture.score?.away) return;
@@ -69,18 +69,19 @@ export function parseFootyCheckOdds(html, fixture) {
   const observed = z.iso.datetime({ offset: true }).safeParse(cellText(odds[2]));
   if (!bookmaker || !observed.success) return;
   const providerObservedAt = new Date(observed.data);
-  if (providerObservedAt >= fixture.kickoffAt) return;
+  if (providerObservedAt >= fixture.kickoffAt || providerObservedAt > now) return;
 
   const sections = Array.from(html.matchAll(/<article\b[^>]*data-market-name="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g));
   const quotes = [];
   for (const { title, market, line, rows } of markets) {
     const offers = sections.filter(([, name, body]) => name === title && cellText(/<small>([^<]+)<\/small>/.exec(body)?.[1] ?? '') === bookmaker);
     if (offers.length !== 1) continue;
-    const prices = Array.from(offers[0][2].matchAll(/<b>([^<>]+)<\/b>\s*<em>([^<>]+)<\/em>/g));
+    const prices = Array.from(offers[0][2].matchAll(/<b>([^<>]+)<\/b>\s*<em>([^<>]+)<\/em>/g),
+      ([, label, price]) => [cellText(label), cellText(price)]);
     const selections = rows.map(([label, selection]) => {
-      const entries = prices.filter(([, name]) => cellText(name) === label);
+      const entries = prices.filter(([name]) => typeof label === 'string' ? name === label : label.test(name));
       if (entries.length !== 1) return;
-      const price = priceSchema.safeParse(cellText(entries[0][2]));
+      const price = priceSchema.safeParse(entries[0][1]);
       if (price.success) return { market, line, selection, price: price.data };
     });
     if (selections.every(Boolean)) quotes.push(...selections);

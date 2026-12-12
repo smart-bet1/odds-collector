@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { z } from 'zod';
+import { createAsianOddsPortalProvider } from './asian-odds-portal.js';
 import { createFootyCheckProvider } from './footycheck.js';
 import { registerWebJobs } from './jobs.js';
 import { day } from './observation.js';
@@ -13,6 +14,7 @@ const config = z.object({
   ODDS_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   ODDS_WEB_PROVIDER: z.enum(['primatips', 'odds-history', 'sgodds']).default('primatips'),
   ODDS_WEB_ARCHIVE_DATE: z.iso.date().optional(),
+  ODDS_WEB_ASIAN_ODDS_PORTAL: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_ODDS_HISTORY_AH_ZERO: z.enum(['true', 'false']).default('false'),
   ODDS_WEB_FOOTYCHECK: z.enum(['true', 'false']).default('false'),
 });
@@ -44,6 +46,7 @@ export function readWebConfig(env, now = new Date()) {
     ODDS_DATABASE_URL: connectionString,
     ODDS_WEB_PROVIDER: source,
     ODDS_WEB_ARCHIVE_DATE: archiveDate,
+    ODDS_WEB_ASIAN_ODDS_PORTAL: upcomingHandicap,
     ODDS_WEB_ODDS_HISTORY_AH_ZERO: handicapBackfill,
     ODDS_WEB_FOOTYCHECK: footyCheckEnabled,
   } = parsed.data;
@@ -59,14 +62,19 @@ export function readWebConfig(env, now = new Date()) {
   if (footyCheckEnabled === 'true' && (source !== 'primatips' || archiveDate)) {
     throw new Error('ODDS_WEB_FOOTYCHECK requires the continuous PrimaTips worker');
   }
+  if (upcomingHandicap === 'true' && (source !== 'primatips' || archiveDate)) {
+    throw new Error('ODDS_WEB_ASIAN_ODDS_PORTAL requires the continuous PrimaTips worker');
+  }
   return {
     connectionString, source, archiveDate,
-    handicapBackfill: handicapBackfill === 'true', footyCheckEnabled: footyCheckEnabled === 'true',
+    handicapBackfill: handicapBackfill === 'true',
+    upcomingHandicap: upcomingHandicap === 'true',
+    footyCheckEnabled: footyCheckEnabled === 'true',
   };
 }
 
 export async function startWebWorker(env) {
-  const { connectionString, source, archiveDate, handicapBackfill, footyCheckEnabled } = readWebConfig(env);
+  const { connectionString, source, archiveDate, handicapBackfill, upcomingHandicap, footyCheckEnabled } = readWebConfig(env);
   const provider = providers[source]();
   const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 10000 });
   const boss = new PgBoss({
@@ -84,6 +92,7 @@ export async function startWebWorker(env) {
     await boss.start();
     await registerWebJobs(boss, provider, createWebStore(pool), {
       archiveDate,
+      upcomingHandicap: upcomingHandicap ? createAsianOddsPortalProvider() : undefined,
       oddsHistory: handicapBackfill ? createOddsHistoryProvider() : undefined,
       footyCheck: footyCheckEnabled ? createFootyCheckProvider() : undefined,
     });
@@ -108,5 +117,5 @@ export async function startWebWorker(env) {
 
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  console.log(JSON.stringify({ event: 'web_worker_started', provider: source, archiveDate, handicapBackfill, footyCheckEnabled }));
+  console.log(JSON.stringify({ event: 'web_worker_started', provider: source, archiveDate, handicapBackfill, upcomingHandicap, footyCheckEnabled }));
 }
