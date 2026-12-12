@@ -12,6 +12,7 @@ services:
       ODDS_WEB_ARCHIVE_DATE: ${ODDS_WEB_ARCHIVE_DATE:-}
       ODDS_WEB_ASIAN_ODDS_PORTAL: ${ODDS_WEB_ASIAN_ODDS_PORTAL:-false}
       ODDS_WEB_ODDS_HISTORY_AH_ZERO: ${ODDS_WEB_ODDS_HISTORY_AH_ZERO:-false}
+      ODDS_WEB_FOOTYCHECK: ${ODDS_WEB_FOOTYCHECK:-false}
     networks:
       - postgres
     logging:

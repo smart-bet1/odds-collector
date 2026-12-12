@@ -10,8 +10,13 @@ async function main() {
     await startWebWorker(process.env);
     return;
   }
+  if (name === 'footycheck') {
+    const { runFootyCheck } = await import('./web/footycheck-cli.js');
+    console.log(JSON.stringify(await runFootyCheck(process.env, extra)));
+    return;
+  }
   if (!['line', 'results', 'health'].includes(name) || extra.length) {
-    throw new Error('Usage: job-cli.js line|results|health|web');
+    throw new Error('Usage: job-cli.js line|results|health|web|footycheck');
   }
 
   const key = process.env.API_FOOTBALL_KEY?.trim();

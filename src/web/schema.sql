@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS odds_collector.fixture_capture (
   UNIQUE (fixture_id, capture_key)
 );
 
+ALTER TABLE odds_collector.fixture_capture
+  ADD COLUMN IF NOT EXISTS provider_observed_at timestamptz(3);
+
 CREATE INDEX IF NOT EXISTS fixture_capture_received_at
   ON odds_collector.fixture_capture (fixture_id, received_at);
 

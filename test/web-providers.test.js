@@ -95,3 +95,10 @@ it('accepts a completed Singapore archive day while it is still the same UTC day
     /in the past/,
   );
 });
+
+it('FootyCheck defaults off and can only run beside continuous PrimaTips', () => {
+  const env = { ODDS_DATABASE_URL: 'postgres://localhost/odds_test' };
+  assert.equal(readWebConfig(env).footyCheckEnabled, false);
+  assert.equal(readWebConfig({ ...env, ODDS_WEB_FOOTYCHECK: 'true' }).footyCheckEnabled, true);
+  assert.throws(() => readWebConfig({ ...env, ODDS_WEB_ARCHIVE_DATE: '2021-12-10', ODDS_WEB_FOOTYCHECK: 'true' }), /requires the continuous PrimaTips worker/);
+});

@@ -191,6 +191,7 @@ test('queues the supplement only when enabled and retains the hourly calendar', 
       createQueue: async () => {},
       work: async () => {},
       schedule: async (name, cron) => { schedules.set(name, cron); },
+      unschedule: async (name) => { schedules.delete(name); },
       insert: async (name, jobs) => { inserted.set(name, jobs); },
     };
     const store = {

@@ -84,6 +84,73 @@ export function createWebStore(pool) {
       return rows.map(({ date }) => date);
     },
 
+    async footyCheckFixtures(from, to) {
+      const { rows } = await pool.query(`
+        WITH candidates AS (
+          SELECT DISTINCT ON (f.id) f.id AS "fixtureId", c.competition,
+            to_char(c.fixture_date, 'YYYY-MM-DD') AS "fixtureDate",
+            c.kickoff_at AS "kickoffAt", c.home_team AS "homeTeam", c.away_team AS "awayTeam",
+            c.home_goals AS "homeGoals", c.away_goals AS "awayGoals"
+          FROM odds_collector.fixture_capture c JOIN odds_collector.fixture f ON f.id = c.fixture_id
+          WHERE f.provider = 'primatips'
+            AND c.competition IN ('premier-league-england', '2-bundesliga-germany')
+            AND (
+              (c.kickoff_at >= ($1::date::timestamp AT TIME ZONE 'UTC')
+                AND c.kickoff_at < (($2::date + 1)::timestamp AT TIME ZONE 'UTC'))
+              OR (c.kickoff_at IS NULL AND c.fixture_date BETWEEN $1::date AND $2::date)
+            )
+            AND c.id = (
+              SELECT p.id FROM odds_collector.fixture_capture p
+              WHERE p.fixture_id = f.id
+                AND (p.capture_key LIKE 'refresh:%' OR p.capture_key = 'archive:' || to_char(p.fixture_date, 'YYYY-MM-DD'))
+              ORDER BY p.received_at DESC, p.id DESC LIMIT 1
+            )
+          ORDER BY f.id, c.received_at DESC, c.id DESC
+        ), complete AS (
+          SELECT c.fixture_id, o.market
+          FROM candidates f JOIN odds_collector.fixture_capture c ON c.fixture_id = f."fixtureId"
+            AND c.competition = f.competition AND c.kickoff_at = f."kickoffAt"
+          JOIN odds_collector.odds o ON o.capture_id = c.id
+          WHERE o.price >= 1.01
+            AND (
+              (c.capture_kind = 'archive' AND c.home_goals IS NOT DISTINCT FROM f."homeGoals"
+                AND c.away_goals IS NOT DISTINCT FROM f."awayGoals")
+              OR (c.capture_kind = 'refresh' AND c.received_at < c.kickoff_at)
+            )
+            AND (
+            (o.market = '1x2' AND o.line = '' AND o.selection IN ('home', 'draw', 'away'))
+            OR (o.market = 'asian_handicap' AND o.line = '0' AND o.selection IN ('home', 'away'))
+            OR (o.market = 'totals' AND o.line = '2.5' AND o.selection IN ('over', 'under'))
+            OR (o.market = 'btts' AND o.line = '' AND o.selection IN ('yes', 'no'))
+          )
+          GROUP BY c.fixture_id, c.id, o.market
+          HAVING count(*) = CASE WHEN o.market = '1x2' THEN 3 ELSE 2 END
+        )
+        SELECT f.*, ARRAY(SELECT DISTINCT market FROM complete WHERE fixture_id = f."fixtureId") AS "completeMarkets"
+        FROM candidates f
+      `, [from, to]);
+      return rows;
+    },
+
+    async saveFootyCheck(candidate, fixture, key) {
+      const { sourceUrl, bookmaker, providerObservedAt, quotes, score } = fixture;
+      return saveCapture({ ...candidate, sourceUrl, bookmaker, providerObservedAt, quotes, score },
+        { kind: score ? 'archive' : 'refresh', key }, `
+        SELECT latest.fixture_id AS id
+        FROM (
+          SELECT c.* FROM odds_collector.fixture_capture c
+          JOIN odds_collector.fixture f ON f.id = c.fixture_id
+          WHERE f.id = $14 AND f.provider = 'primatips' AND ${primaryCapture}
+          ORDER BY c.received_at DESC, c.id DESC LIMIT 1
+        ) latest
+        WHERE ROW(latest.competition, latest.fixture_date, latest.kickoff_at,
+                  latest.home_team, latest.away_team, latest.home_goals, latest.away_goals)
+          IS NOT DISTINCT FROM ROW($2, $3, $4, $5, $6, $7, $8)
+          AND $15::timestamptz < latest.kickoff_at AND $15 <= CURRENT_TIMESTAMP
+          AND (latest.home_goals IS NULL OR latest.kickoff_at < CURRENT_TIMESTAMP)
+      `, [candidate.fixtureId]);
+    },
+
     async save(provider, fixture, capture) {
       // The row lock from the upsert lets concurrent captures resolve the same fixture ID.
       const { prices } = await saveCapture(fixture, capture, `
@@ -166,7 +233,7 @@ export function createWebStore(pool) {
           SELECT competition, fixture_date, kickoff_at, home_team, away_team, home_goals, away_goals
           FROM odds_collector.fixture_capture
           WHERE fixture_id = c.fixture_id AND (
-            capture_kind = 'refresh' OR capture_key = 'archive:' || to_char(fixture_date, 'YYYY-MM-DD')
+            capture_key LIKE 'refresh:%' OR capture_key = 'archive:' || to_char(fixture_date, 'YYYY-MM-DD')
           )
           ORDER BY received_at DESC, id DESC
           LIMIT 1
@@ -253,14 +320,15 @@ export function createWebStore(pool) {
   };
 
   async function saveCapture(fixture, capture, fixtureQuery, fixtureParams) {
+    const observedAtParameter = 14 + fixtureParams.length;
     const { rows: [result] } = await pool.query(
       `
       WITH fixture AS (${fixtureQuery}), capture AS (
         INSERT INTO odds_collector.fixture_capture (
           fixture_id, source_url, competition, fixture_date, kickoff_at, home_team, away_team,
-          home_goals, away_goals, bookmaker, quote_phase, capture_kind, capture_key
+          home_goals, away_goals, bookmaker, quote_phase, capture_kind, capture_key, provider_observed_at
         )
-        SELECT id, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM fixture
+        SELECT id, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $${observedAtParameter} FROM fixture
         WHERE (SELECT count(*) FROM fixture) = 1
           AND ($11::text <> 'refresh'
             OR ($4::timestamptz > CURRENT_TIMESTAMP AND $7::integer IS NULL AND $8::integer IS NULL)
@@ -293,6 +361,7 @@ export function createWebStore(pool) {
         capture.key,
         JSON.stringify(fixture.quotes),
         ...fixtureParams,
+        fixture.providerObservedAt ?? null,
       ],
     );
     return result;
